@@ -58,19 +58,9 @@ public final class AstraGLSurfaceView extends GLSurfaceView implements GLSurface
 
         this.tapDetector = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
             public boolean onDoubleTap(final MotionEvent e) {
-                final float tx = e.getX();
-                final float ty = e.getY();
                 queueEvent(new Runnable() {
                     public void run() {
-                        Entity picked = engine.pickEntityAtScreen(tx, ty);
-                        if (picked != null && picked.rigidBody != null && !picked.rigidBody.isKinematic) {
-                            float jumpJ = Math.max(6.0f, picked.rigidBody.mass * 5.8f);
-                            picked.rigidBody.applyImpulse(new Vec3(0f, jumpJ, 0f));
-                            picked.rigidBody.angularVelocity.addLocal(3.2f, 4.5f, -2.2f);
-                        } else if (engine.heroEntity != null) {
-                            engine.touchController.spinVelY += 6.5f;
-                            engine.touchController.spinVelX -= 2.2f;
-                        }
+                        engine.triggerRealisticExplosion(engine.effectsLibrary.selectedExplosionType);
                     }
                 });
                 return true;

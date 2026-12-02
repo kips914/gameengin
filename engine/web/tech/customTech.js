@@ -8,12 +8,12 @@
  */
 
 export const ASTRASR_MODES = [
-  { id: 0, name: 'Выкл (Native 100%)', scale: 1.00, sharpness: 0.22, temporalBlend: 0.0 },
-  { id: 1, name: 'Ultra Quality (77%)', scale: 0.77, sharpness: 0.78, temporalBlend: 0.16 },
-  { id: 2, name: 'Quality / Качество (67%)', scale: 0.67, sharpness: 0.88, temporalBlend: 0.20 },
-  { id: 3, name: 'Balanced / Баланс (58%)', scale: 0.58, sharpness: 0.94, temporalBlend: 0.24 },
-  { id: 4, name: 'Performance (50%)', scale: 0.50, sharpness: 1.02, temporalBlend: 0.28 },
-  { id: 5, name: 'Ultra Perf (38%)', scale: 0.38, sharpness: 1.12, temporalBlend: 0.32 }
+  { id: 0, name: 'Выкл (Native 100%)', scale: 1.00, sharpness: 0.28, temporalBlend: 0.0 },
+  { id: 1, name: 'DLAA 2.0 (100% + YCoCg)', scale: 1.00, sharpness: 0.72, temporalBlend: 0.22 },
+  { id: 2, name: 'Quality 2.0 / Качество (67%)', scale: 0.67, sharpness: 0.92, temporalBlend: 0.26 },
+  { id: 3, name: 'Balanced 2.0 / Баланс (58%)', scale: 0.58, sharpness: 0.98, temporalBlend: 0.30 },
+  { id: 4, name: 'Performance 2.0 (50%)', scale: 0.50, sharpness: 1.06, temporalBlend: 0.34 },
+  { id: 5, name: 'Ultra Perf 2.0 (38%)', scale: 0.38, sharpness: 1.16, temporalBlend: 0.38 }
 ];
 
 export const CHRONOFRAME_MODES = [
@@ -128,8 +128,9 @@ export class LiteRayTech {
 export class AstraSRTech {
   constructor() {
     this.id = 'astrasr';
-    this.name = 'AstraSR™ (Аналог DLSS — Супер-Разрешение)';
-    this.mode = 2; // Default in v3.0: Quality (67% -> 100%)
+    this.name = 'AstraSR™ 2.0 (Улучшенный Astra DLSS 2.0 — YCoCg + RCAS 2.0)';
+    this.version = '2.0';
+    this.mode = 2; // Default in v3.0: Quality 2.0 (67% -> 100%)
     this.frameIndex = 0;
     this.jitterX = 0;
     this.jitterY = 0;
@@ -147,12 +148,12 @@ export class AstraSRTech {
 
   onUpdate(engine) {
     const t0 = performance.now();
-    this.frameIndex = (this.frameIndex + 1) & 1023;
+    this.frameIndex = (this.frameIndex + 1) & 4095;
     const cfg = this.getActiveConfig(engine.engineVersion);
     if (cfg.id > 0) {
-      const seq = (this.frameIndex % 8) + 1;
-      this.jitterX = halton(seq, 2);
-      this.jitterY = halton(seq, 3);
+      const seq = (this.frameIndex % 16) + 1;
+      this.jitterX = halton(seq, 2) * 0.85;
+      this.jitterY = halton(seq, 3) * 0.85;
     } else {
       this.jitterX = 0;
       this.jitterY = 0;

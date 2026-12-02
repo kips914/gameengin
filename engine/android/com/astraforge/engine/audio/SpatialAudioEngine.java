@@ -25,6 +25,9 @@ public final class SpatialAudioEngine {
         float panL;
         float panR;
         boolean isSplash;
+        boolean isExplosion;
+        int explosionType;
+        float rumbleState;
         int ageSamples;
     }
 
@@ -115,6 +118,30 @@ public final class SpatialAudioEngine {
         pendingVoices.offer(v);
     }
 
+    public void triggerExplosion3D(float x, float y, float z, int explosionType, float power) {
+        if (!enabled || !running) return;
+        float dx = x - listenerPos.x;
+        float dy = y - listenerPos.y;
+        float dz = z - listenerPos.z;
+        float dist = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+        float atten = 4.5f / (4.5f + dist * 0.42f);
+
+        float rightX = (float) Math.cos(listenerYaw);
+        float rightZ = (float) -Math.sin(listenerYaw);
+        float pan = (dist > 0.05f) ? Math.max(-0.85f, Math.min(0.85f, (dx * rightX + dz * rightZ) / dist)) : 0f;
+
+        Voice3D v = new Voice3D();
+        v.env = Math.min(1.0f, 0.92f * power * atten);
+        v.panL = (float) Math.sqrt(0.5f * (1f - pan));
+        v.panR = (float) Math.sqrt(0.5f * (1f + pan));
+        v.isExplosion = true;
+        v.explosionType = explosionType;
+        v.decayPerSample = (explosionType == 3) ? 0.999935f : 0.999905f;
+        v.freqs = new float[] { (explosionType == 1) ? 140f : 72f, 34f };
+        v.phases = new float[2];
+        pendingVoices.offer(v);
+    }
+
     private void runAudioLoop() {
         AudioTrack track = null;
         try {
@@ -185,7 +212,18 @@ public final class SpatialAudioEngine {
                             continue;
                         }
                         float sig = 0f;
-                        if (v.isSplash) {
+                        if (v.isExplosion) {
+                            rng = rng * 1664525 + 1013904223;
+                            float white = ((rng >> 16) & 0x7FFF) / 16384.0f - 1.0f;
+                            v.rumbleState = v.rumbleState * 0.93f + white * 0.07f;
+                            float crack = (v.ageSamples < 1400) ? (white * (1.0f - v.ageSamples / 1400.0f) * 0.85f) : 0f;
+                            float dropHz = Math.max(26f, v.freqs[0] * (float) Math.exp(-v.ageSamples * 0.00012f));
+                            v.phases[0] += (6.283185f * dropHz) / SAMPLE_RATE;
+                            v.phases[1] += (6.283185f * v.freqs[1]) / SAMPLE_RATE;
+                            float sub = (float) Math.sin(v.phases[0]) * 0.75f + (float) Math.sin(v.phases[1]) * 0.45f;
+                            float raw = (crack + v.rumbleState * 1.45f + sub) * v.env;
+                            sig = (float) Math.tanh(raw * 1.35f);
+                        } else if (v.isSplash) {
                             rng = rng * 1664525 + 1013904223;
                             float n = ((rng >> 16) & 0x7FFF) / 16384.0f - 1.0f;
                             float chirpF = v.freqs[0] + v.ageSamples * 0.045f;

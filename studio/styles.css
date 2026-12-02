@@ -249,6 +249,35 @@ body.mobile-mode .inspector {
   color: #fff;
 }
 
+.quick-pill.danger {
+  background: linear-gradient(135deg, rgba(220, 38, 38, 0.92), rgba(234, 88, 12, 0.92));
+  border-color: #fb923c;
+  color: #fff;
+  box-shadow: 0 0 18px rgba(249, 115, 22, 0.45);
+}
+
+.btn-blast {
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid #fb923c;
+  background: linear-gradient(135deg, #dc2626, #ea580c, #d97706);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 6px 22px rgba(234, 88, 12, 0.45);
+  transition: transform 0.1s, filter 0.15s;
+}
+
+.btn-blast:hover {
+  filter: brightness(1.12);
+}
+
+.btn-blast:active {
+  transform: scale(0.98);
+}
+
 .viewport-hint {
   position: absolute;
   bottom: 12px;

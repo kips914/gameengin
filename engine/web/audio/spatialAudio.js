@@ -349,4 +349,58 @@ export class SpatialAudioEngine {
       this.customSourceNode = null;
     }
   }
+
+  /**
+   * Synthesizes a multi-layered 3D spatial explosion detonation:
+   *  - Layer 1: Deep Sub-Bass Shockwave Punch (95 Hz -> 26 Hz exponential drop)
+   *  - Layer 2: Filtered Turbulent Fireball Roar (Bandpass/Lowpass noise envelope)
+   *  - Layer 3: High-Frequency Debris Crackle or Plasma EMP Frequency Sweep!
+   */
+  triggerExplosionSound(pos = { x: 0, y: 0, z: 0 }, explosionType = 0, power = 1.0) {
+    if (!this.enabled || !this.ensureContext()) return;
+    const now = this.ctx.currentTime;
+    const panner = this._make3DPanner(pos.x || 0, pos.y || 0, pos.z || 0);
+    const vol = Math.min(1.0, 0.72 * power);
+
+    // Layer 1: Deep Sub-Bass Shockwave Thump
+    const subOsc = this.ctx.createOscillator();
+    const subGain = this.ctx.createGain();
+    subOsc.type = explosionType === 1 ? 'sawtooth' : 'sine';
+    subOsc.frequency.setValueAtTime(explosionType === 1 ? 190 : 98, now);
+    subOsc.frequency.exponentialRampToValueAtTime(24, now + 0.55 * power + 0.2);
+    subGain.gain.setValueAtTime(vol * 0.95, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.75 * power + 0.25);
+    subOsc.connect(subGain);
+    subGain.connect(panner);
+    subOsc.start(now);
+    subOsc.stop(now + 0.85 * power + 0.3);
+
+    // Layer 2: Turbulent Blast Roar & Debris Tail
+    const dur = explosionType === 3 ? 2.1 : 1.25;
+    const sr = this.ctx.sampleRate;
+    const nBuf = this.ctx.createBuffer(1, Math.floor(sr * dur), sr);
+    const ch = nBuf.getChannelData(0);
+    let lp = 0;
+    for (let i = 0; i < ch.length; i++) {
+      const t = i / sr;
+      const white = Math.random() * 2 - 1;
+      lp = lp * 0.82 + white * 0.18;
+      // Crackle spikes in debris tail
+      const crackle = (t > 0.08 && Math.random() < 0.006) ? (Math.random() * 2 - 1) * 0.9 : 0;
+      ch[i] = (lp * 2.2 + crackle) * Math.exp(-t * (2.6 / dur));
+    }
+    const nSrc = this.ctx.createBufferSource();
+    nSrc.buffer = nBuf;
+    const filt = this.ctx.createBiquadFilter();
+    filt.type = explosionType === 1 ? 'bandpass' : 'lowpass';
+    filt.frequency.setValueAtTime(explosionType === 1 ? 1400 : 920, now);
+    filt.frequency.exponentialRampToValueAtTime(140, now + dur);
+    const nGain = this.ctx.createGain();
+    nGain.gain.setValueAtTime(vol * 0.85, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    nSrc.connect(filt);
+    filt.connect(nGain);
+    nGain.connect(panner);
+    nSrc.start(now);
+  }
 }

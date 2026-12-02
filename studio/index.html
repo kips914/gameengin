@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>AstraForge 3D Unified Studio — Единое Приложение (v2.1.0 ⇄ v3.0.0 | Телефон и ПК)</title>
+  <title>AstraForge 3D Unified Studio — Astra DLSS 2.0 • Прозрачное Стекло & Зеркало • Взрывы & Библиотека VFX/Текстур</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -11,8 +11,8 @@
     <div class="brand">
       <div class="brand-logo">AF</div>
       <div>
-        <h1 id="appTitle">AstraForge 3D Unified App — Движок v3.0.0</h1>
-        <p id="appSubtitle">FluxPhys™ • AstraSR™ (DLSS) • ChronoFrame™ (Кадры) • OBJ/FBX/JSON • 1080p–8K • 3D Звук</p>
+        <h1 id="appTitle">AstraForge 3D Unified App — Движок v3.0.0 (HDR + Astra DLSS 2.0)</h1>
+        <p id="appSubtitle">AstraSR™ 2.0 • Зеркало и Прозрачное Стекло • Реалистичные Взрывы • Библиотека AstraVFX™ & AstraTex™ 8K</p>
       </div>
     </div>
 
@@ -32,16 +32,16 @@
     <div class="telemetry-bar">
       <div class="fps-pill" id="fpsBadge">60 FPS</div>
       <div class="fg-pill" id="fgBadge">ChronoFrame: 120 FPS (2×)</div>
-      <div class="metric-chip" id="srBadge">AstraSR: Quality 67%</div>
+      <div class="metric-chip" id="srBadge">Astra DLSS 2.0: 67%</div>
       <div class="metric-chip" id="physBadge">FluxPhys: 0.12 мс</div>
-      <div class="metric-chip" id="texBadge">Текстуры: 1080p</div>
+      <div class="metric-chip" id="texBadge">AstraTex: 1080P</div>
     </div>
 
     <div class="downloads">
       <button class="btn-accent" id="btnTopCenter" title="Вернуть объект в центр">🎯 В центр</button>
       <button class="btn-outline" id="btnFullscreen" title="Полноэкранный режим ПК">⛶ Экран</button>
       <a class="btn-accent" href="../AstraForge3D-Engine.zip" download>Скачать SDK (.ZIP)</a>
-      <a class="btn-emerald" href="../AstraForge3D-TestApp.apk" download>Единый .APK (v2.1+3.0)</a>
+      <a class="btn-emerald" href="../AstraForge3D-TestApp.apk" download>Единый .APK (Android)</a>
     </div>
   </header>
 
@@ -51,45 +51,49 @@
 
       <div class="viewport-quickbar">
         <button class="quick-pill primary" id="btnQuickCenter">🎯 В центр</button>
+        <button class="quick-pill active" id="btnQuickMirror" title="Честное зеркальное отражение неба, пола, воды и объектов">🪞 Зеркало</button>
+        <button class="quick-pill" id="btnQuickGlass" title="Оптическое прозрачное стекло с преломлением и дисперсией фона">💎 Прозр. Стекло</button>
+        <button class="quick-pill danger" id="btnQuickBlast" title="Запустить многослойный реалистичный 3D-взрыв (Пробел / X)">💥 Взрыв!</button>
         <button class="quick-pill" id="btnQuickWater">🌊 Вода 3D: ВЫКЛ</button>
         <button class="quick-pill active" id="btnQuickSound">🔊 3D Звук: ВКЛ</button>
-        <button class="quick-pill" id="btnPhoneFrame">📱 Рамка экрана</button>
+        <button class="quick-pill" id="btnPhoneFrame">📱 Рамка</button>
       </div>
 
       <div class="viewport-hint" id="viewportHint">
-        ПК: ЛКМ — крутить объект • ПКМ — обзор камеры • WASD/QE — полёт • Колесо — зум • Пробел/2× клик — импульс
+        ПК: ЛКМ — крутить • ПКМ — камера • WASD/QE — полёт • E / Пробел — Реалистичный Взрыв! • 1..9 — Материалы
       </div>
     </section>
 
     <aside class="inspector">
       <div class="tabs">
         <button class="tab active" data-tab="tab-obj">3D Модели</button>
-        <button class="tab" data-tab="tab-mat">8K / Матер.</button>
+        <button class="tab" data-tab="tab-mat">Библ. Текстур</button>
+        <button class="tab" data-tab="tab-vfx">💥 Взрывы/VFX</button>
         <button class="tab" data-tab="tab-map">Карта</button>
         <button class="tab" data-tab="tab-phy">FluxPhys™</button>
-        <button class="tab" data-tab="tab-gfx">DLSS / Кадры</button>
+        <button class="tab" data-tab="tab-gfx">Astra DLSS 2</button>
         <button class="tab" data-tab="tab-sfx">3D Звук</button>
-        <button class="tab" data-tab="tab-sdk" style="grid-column: span 2;">Код SDK (C++ / C / C# / Py / HTML / Java)</button>
+        <button class="tab" data-tab="tab-sdk">Код (6 Яз.)</button>
       </div>
 
       <div class="v21-notice" style="margin: 8px 12px 0;">
-        Активен классический режим <b>Движка v2.1.0</b>. Переключитесь на <b>Ядро v3.0.0</b> сверху для разблокировки FluxPhys™, DLSS, Генерации кадров, OBJ/FBX/JSON, 8K и 3D-звука!
+        Активен классический режим <b>Движка v2.1.0</b>. Переключитесь на <b>Ядро v3.0.0 🔥</b> сверху для разблокировки Astra DLSS 2.0, Библиотеки VFX/8K-текстур, HDR-бликов и 3D-звука!
       </div>
 
       <!-- TAB 1: OBJECT, OBJ/FBX/JSON MODELS & ANIMATIONS -->
       <div class="panel active" id="tab-obj">
-        <h3>Базовые 3D Фигуры (точная 3D-коллизия)</h3>
+        <h3>Базовые 3D Фигуры (идеальны для теста Зеркала и Стекла)</h3>
         <div class="grid-btns-3" id="shapeGrid">
           <button class="chip active" data-shape="0">Куб</button>
-          <button class="chip" data-shape="1">Шар</button>
+          <button class="chip" data-shape="1">Шар (Линза)</button>
           <button class="chip" data-shape="2">Цилиндр</button>
-          <button class="chip" data-shape="3">Тор</button>
+          <button class="chip" data-shape="3">Тор (Кольцо)</button>
           <button class="chip" data-shape="4">Капсула</button>
-          <button class="chip" data-shape="5">Конус</button>
+          <button class="chip" data-shape="5">Конус (Призма)</button>
         </div>
 
         <div class="v3-section">
-          <h3>Импорт 3D Моделей (.OBJ, .FBX, .JSON) — v3.0</h3>
+          <h3>Импорт 3D Моделей (.OBJ, .FBX, .JSON)</h3>
           <div class="grid-btns-3" id="sampleModelGrid">
             <button class="chip" data-sample="obj_starship">🚀 .OBJ Истребитель</button>
             <button class="chip" data-sample="fbx_mechacore">🛸 .FBX Меха-Ядро</button>
@@ -101,7 +105,7 @@
           </label>
           <div class="info-box" id="modelStatusBox">Модель: процедурный примитив (готово к импорту OBJ / FBX / JSON)</div>
 
-          <h3>Система анимаций AnimGraph™ (v3.0)</h3>
+          <h3>Система анимаций AnimGraph™</h3>
           <div class="grid-btns" id="animGrid">
             <button class="chip active" data-anim="0">Выкл (Статика)</button>
             <button class="chip" data-anim="1">Левитация (Idle)</button>
@@ -131,25 +135,33 @@
         <input type="range" id="rngScale" min="45" max="170" value="100" />
       </div>
 
-      <!-- TAB 2: MATERIALS & 1080p-8K TEXTURES -->
+      <!-- TAB 2: OPTICAL MATERIALS (MIRROR + SEE-THROUGH GLASS) & ASTRATEX 1080p-8K LIBRARY -->
       <div class="panel" id="tab-mat">
-        <h3>Честные PBR-материалы (зеркальное — только «Зеркало»)</h3>
+        <h3>Оптические и PBR-Материалы (Зеркало отражает, Стекло просвечивает!)</h3>
         <div class="grid-btns" id="matGrid">
-          <button class="chip active" data-mat="0">Зеркало (Хром)</button>
-          <button class="chip" data-mat="1">Золото (Шлиф.)</button>
-          <button class="chip" data-mat="2">Стекло (Линза)</button>
-          <button class="chip" data-mat="3">Рубин (Сатин)</button>
-          <button class="chip" data-mat="4">Мрамор (Камень)</button>
-          <button class="chip" data-mat="5">Керамика (Мат)</button>
-          <button class="chip" data-mat="6">Карбон-Неон</button>
-          <button class="chip" data-mat="7">Голограмма</button>
+          <button class="chip active" data-mat="0">🪞 Зеркало (Хром)</button>
+          <button class="chip" data-mat="1">💎 Стекло (Прозрач.)</button>
+          <button class="chip" data-mat="2">💠 Алмаз (Призма)</button>
+          <button class="chip" data-mat="3">🧪 Изумруд-Стекло</button>
+          <button class="chip" data-mat="4">🥇 Золото (Шлиф.)</button>
+          <button class="chip" data-mat="5">♦️ Рубин (Сатин)</button>
+          <button class="chip" data-mat="6">🏛️ Мрамор (Камень)</button>
+          <button class="chip" data-mat="7">🏺 Керамика (Мат)</button>
+          <button class="chip" data-mat="8">⚡ Карбон-Неон</button>
+          <button class="chip" data-mat="9">🔮 Голограмма</button>
         </div>
 
         <label class="slider-label">
-          <span>Шероховатость (Roughness)</span>
-          <strong id="valRough">0.02</strong>
+          <span>Шероховатость / Матовость стекла (Roughness)</span>
+          <strong id="valRough">0.01</strong>
         </label>
-        <input type="range" id="rngRough" min="2" max="100" value="2" />
+        <input type="range" id="rngRough" min="1" max="100" value="1" />
+
+        <label class="slider-label">
+          <span>Прозрачность стекла (Transmission — просвечивание)</span>
+          <strong id="valTrans">0.00</strong>
+        </label>
+        <input type="range" id="rngTrans" min="0" max="100" value="0" />
 
         <label class="slider-label">
           <span>Металличность (Metallic)</span>
@@ -158,7 +170,7 @@
         <input type="range" id="rngMetal" min="0" max="100" value="100" />
 
         <div class="v3-section">
-          <h3>Текстуры высокого разрешения: от 1080p до 8K (v3.0)</h3>
+          <h3>Разрешение текстур AstraTex™: от 1080p до 8K</h3>
           <div class="grid-btns" id="texResGrid">
             <button class="chip active" data-texres="1080p">1080p FHD (1920×1080)</button>
             <button class="chip" data-texres="2k">2K QHD (2560×1440)</button>
@@ -166,26 +178,97 @@
             <button class="chip" data-texres="8k">🔥 8K Ultra (7680×4320)</button>
           </div>
 
-          <h3>Пресет PBR-текстуры (Anisotropic 16× + Mipmaps)</h3>
+          <h3>Встроенная библиотека текстур AstraTex™ (12 PBR-поверхностей + рельеф)</h3>
           <div class="grid-btns" id="texPresetGrid">
-            <button class="chip active" data-texp="0">Нет (Базовый PBR)</button>
-            <button class="chip" data-texp="1">Карбон-Кевлар</button>
-            <button class="chip" data-texp="2">Дамасский Титан</button>
-            <button class="chip" data-texp="3">Гранит / Кладка</button>
-            <button class="chip" data-texp="4">Дерево Орех</button>
-            <button class="chip" data-texp="5">Сетка 1080p–8K</button>
+            <button class="chip active" data-texp="0">🚫 Нет (Чистый материал)</button>
+            <button class="chip" data-texp="1">🏁 Карбон-Кевлар 3K</button>
+            <button class="chip" data-texp="2">🛡️ Дамасский Титан</button>
+            <button class="chip" data-texp="3">🪨 Альпийский Гранит</button>
+            <button class="chip" data-texp="4">🪵 Благородный Дуб</button>
+            <button class="chip" data-texp="5">🧱 Клинкерный Кирпич</button>
+            <button class="chip" data-texp="6">🌋 Раскалённая Лава</button>
+            <button class="chip" data-texp="7">🔷 Нано-Броня Sci-Fi</button>
+            <button class="chip" data-texp="8">🧊 Арктический Лёд</button>
+            <button class="chip" data-texp="9">⚜️ Золотая Мозаика</button>
+            <button class="chip" data-texp="10">💻 Кибер-Плата Схем</button>
+            <button class="chip" data-texp="11">🎯 Калибр. Сетка 8K</button>
           </div>
           <label class="file-btn">
             🖼️ Загрузить свою текстуру 1080p–8K (.PNG / .JPG / .WEBP)
             <input type="file" id="fileTexInput" accept="image/*" />
           </label>
-          <div class="info-box" id="texStatusBox">Текстурный буфер: процедурный PBR (0 МБ доп. VRAM)</div>
+          <div class="info-box" id="texStatusBox">Библиотека AstraTex™: чистый оптический PBR (выберите любую из 12 текстур 1080p–8K)</div>
         </div>
       </div>
 
-      <!-- TAB 3: MAPS & TRAFFIC -->
+      <!-- TAB 3: ASTRAVFX LIBRARY — REALISTIC EXPLOSIONS, AMBIENT PARTICLES & LENS GLARE -->
+      <div class="panel" id="tab-vfx">
+        <h3>Реалистичные многослойные 3D-взрывы AstraVFX™</h3>
+        <button class="btn-blast" id="btnTriggerBlastMain">💥 ЗАПУСТИТЬ РЕАЛИСТИЧНЫЙ ВЗРЫВ! (Пробел / X)</button>
+
+        <div class="grid-btns" id="expPresetGrid">
+          <button class="chip active" data-exp="0">🔥 Термобарический</button>
+          <button class="chip" data-exp="1">⚡ Плазменный ЭМИ</button>
+          <button class="chip" data-exp="2">🧨 Каскадный (Серия 4×)</button>
+          <button class="chip" data-exp="3">☢️ Сверхновая (Гриб)</button>
+        </div>
+
+        <h3>Библиотека атмосферных 3D-эффектов и частиц</h3>
+        <div class="grid-btns" id="ambientVfxGrid">
+          <button class="chip active" data-vfx="0">Выкл (Чистый воздух)</button>
+          <button class="chip" data-vfx="1">🔥 Огненный вихрь</button>
+          <button class="chip" data-vfx="2">⚛️ Квантовая аура</button>
+          <button class="chip" data-vfx="3">🌧️ Неоновый ливень</button>
+          <button class="chip" data-vfx="4">❄️ Снежная метель</button>
+          <button class="chip" data-vfx="5">✨ Звёздная пыль</button>
+        </div>
+
+        <h3>Оптические блики, HDR-свечение и спецэффекты камеры</h3>
+        <div class="tech-list">
+          <label class="tech-card">
+            <input type="checkbox" id="chkHdrBloom" checked />
+            <div>
+              <strong>HDR 16-bit Bloom + Звёздные Микро-Блики</strong>
+              <small>Физическое свечение солнечных бликов на зеркале, стекле, золоте и огненном шаре</small>
+            </div>
+          </label>
+          <label class="tech-card">
+            <input type="checkbox" id="chkLensFlare" checked />
+            <div>
+              <strong>Анаморфные и солнечные блики объектива (Lens Flare)</strong>
+              <small>Кинематографические ореолы, лучи и радужные линзовые призраки от солнца и взрывов</small>
+            </div>
+          </label>
+          <label class="tech-card">
+            <input type="checkbox" id="chkDispersion" checked />
+            <div>
+              <strong>Спектральная RGB-дисперсия Коши (Стекло и Алмаз)</strong>
+              <small>Разложение проходящего сквозь стекло света на спектр и каустика</small>
+            </div>
+          </label>
+          <label class="tech-card">
+            <input type="checkbox" id="chkCamShake" checked />
+            <div>
+              <strong>Ударная тряска камеры (Trauma Camera Shake)</strong>
+              <small>Импульсное сотрясение камеры и динамический 3D-источник света при детонации</small>
+            </div>
+          </label>
+        </div>
+
+        <label class="slider-label">
+          <span>Интенсивность бликов и HDR-свечения</span>
+          <strong id="valBloom">1.00×</strong>
+        </label>
+        <input type="range" id="rngBloom" min="0" max="220" value="100" />
+
+        <div class="info-box" id="vfxStatusBox">
+          Библиотека AstraVFX™ готова: вспышка ядра + огненный клубящийся шар + сверхзвуковая ударная волна + рикошетящие искры + столб дыма + удар FluxPhys™ + 3D-звук!
+        </div>
+      </div>
+
+      <!-- TAB 4: MAPS & TRAFFIC -->
       <div class="panel" id="tab-map">
-        <h3>Выбор игровой карты (мир 72×72 метра)</h3>
+        <h3>Выбор игровой карты (мир 72×72 метра + объёмные облака)</h3>
         <div class="grid-btns" id="mapGrid">
           <button class="chip active" data-map="0">Студия (Полигон)</button>
           <button class="chip" data-map="1">Дома (Большая Деревня)</button>
@@ -203,25 +286,25 @@
         </div>
 
         <div class="info-box">
-          • <b>50+ небоскрёбов</b>, эстакады монорельса и многополосные проспекты.<br/>
-          • В режиме <b>v3.0 HyperOpt™ 3.0</b> заэкранные машины и дроны автоматически отсекаются 6-плоскостным Frustum Culling без потери качества!
+          • <b>В зеркале</b> реально отражаются пол карты, облака, солнце, вода и пролетающие машины!<br/>
+          • <b>Через прозрачное стекло</b> видно здания, машины и взрывы позади объекта с честным преломлением Снеллиуса!
         </div>
       </div>
 
-      <!-- TAB 4: FLUXPHYS CUSTOM MULTI-PARAMETER PHYSICS -->
+      <!-- TAB 5: FLUXPHYS CUSTOM MULTI-PARAMETER PHYSICS -->
       <div class="panel" id="tab-phy">
-        <h3>Гравитация, 3D-Вода и Спавн объектов</h3>
+        <h3>Гравитация, 3D-Вода, Спавн и Взрывная Волна</h3>
         <div class="grid-btns">
           <button class="chip" id="btnGravity">Гравитация: ВЫКЛ</button>
           <button class="chip" id="btnWater">🌊 Вода 3D: ВЫКЛ</button>
           <button class="chip active" id="btnSpawn5">+5 тел (Все формы)</button>
           <button class="chip active" id="btnSpawn15">+15 тел (Стресс)</button>
-          <button class="chip" id="btnExplosion">💥 Взрывная волна!</button>
+          <button class="chip active" id="btnExplosion">💥 Реалистичный Взрыв!</button>
           <button class="chip" id="btnClearBodies">Очистить тела</button>
         </div>
 
         <div class="v3-section">
-          <h3>Кастомная технология физики FluxPhys™ (v3.0)</h3>
+          <h3>Кастомная технология физики FluxPhys™</h3>
           <div class="tech-list">
             <label class="tech-card">
               <input type="checkbox" id="chkFluxWind" />
@@ -274,20 +357,20 @@
         <div class="info-box" id="HierarchyReadout">Инспектор FluxPhys™ готов...</div>
       </div>
 
-      <!-- TAB 5: ASTRASR (DLSS), CHRONOFRAME (FRAME GEN) & HYPEROPT 3.0 -->
+      <!-- TAB 6: ASTRASR 2.0 (ASTRA DLSS 2.0), CHRONOFRAME & HYPEROPT 3.0 -->
       <div class="panel" id="tab-gfx">
         <div class="v3-section">
-          <h3>AstraSR™ — Супер-Разрешение (Наш аналог DLSS, v3.0)</h3>
+          <h3>AstraSR™ 2.0 — Улучшенный Astra DLSS 2.0 (YCoCg + RCAS 2.0)</h3>
           <div class="grid-btns" id="astraSrGrid">
             <button class="chip" data-sr="0">Выкл (Native 100%)</button>
-            <button class="chip" data-sr="1">Ultra Quality (77%)</button>
-            <button class="chip active" data-sr="2">Quality / Качество (67%)</button>
-            <button class="chip" data-sr="3">Balanced / Баланс (58%)</button>
-            <button class="chip" data-sr="4">Performance (50%)</button>
-            <button class="chip" data-sr="5">Ultra Perf (38%)</button>
+            <button class="chip" data-sr="1">✨ DLAA 2.0 (100% AI-Edge)</button>
+            <button class="chip active" data-sr="2">Quality 2.0 (67% → 100%)</button>
+            <button class="chip" data-sr="3">Balanced 2.0 (58% → 100%)</button>
+            <button class="chip" data-sr="4">Performance 2.0 (50%)</button>
+            <button class="chip" data-sr="5">Ultra Perf 2.0 (38%)</button>
           </div>
 
-          <h3>ChronoFrame™ — Генерация кадров (Optical Flow, v3.0)</h3>
+          <h3>ChronoFrame™ — Генерация кадров (Optical Flow)</h3>
           <div class="grid-btns-3" id="chronoGrid">
             <button class="chip" data-fg="0">1× Выкл</button>
             <button class="chip active" data-fg="1">🔥 2× Кадры</button>
@@ -299,8 +382,8 @@
         <div class="grid-btns" id="presetGrid">
           <button class="chip" data-preset="low">📱 Телефон Эко</button>
           <button class="chip" data-preset="medium">📱 Телефон Баланс</button>
-          <button class="chip active" data-preset="high">🖥️ Высокие + DLSS</button>
-          <button class="chip" data-preset="ultra">🖥️ ПК Ультра (Натив)</button>
+          <button class="chip active" data-preset="high">🖥️ Высокие + DLSS 2.0</button>
+          <button class="chip" data-preset="ultra">🖥️ ПК Ультра (DLAA 2.0)</button>
         </div>
 
         <div class="tech-list">
@@ -314,15 +397,15 @@
           <label class="tech-card">
             <input type="checkbox" id="chkLiteRay" checked />
             <div>
-              <strong>LiteRay™ — Трассировка отражений и преломлений</strong>
-              <small>Честные зеркала, линзы и отражения на воде (&lt;0.04 мс CPU)</small>
+              <strong>LiteRay™ 2.0 — Честные Отражения Зеркал и Стекло</strong>
+              <small>Трассировка пола, воды, облаков и прокси + преломление прозрачного фона</small>
             </div>
           </label>
           <label class="tech-card">
             <input type="checkbox" id="chkNanoGI" checked />
             <div>
-              <strong>NanoGI™ + MicroShadow™</strong>
-              <small>Аналитический отскок света неба и мягкие контактные полутени</small>
+              <strong>NanoGI™ + MicroShadow™ + HDR ACES</strong>
+              <small>16-битный HDR конвейер, непрямой свет и мягкие контактные полутени</small>
             </div>
           </label>
           <label class="tech-card">
@@ -335,16 +418,16 @@
         </div>
 
         <label class="slider-label">
-          <span>Солнце (Азимут освещения)</span>
+          <span>Солнце (Азимут освещения и солнечных бликов)</span>
           <strong id="valSun">42°</strong>
         </label>
         <input type="range" id="rngSun" min="0" max="360" value="42" />
       </div>
 
-      <!-- TAB 6: ECHOWAVE 3D REALISTIC AUDIO -->
+      <!-- TAB 7: ECHOWAVE 3D REALISTIC AUDIO -->
       <div class="panel" id="tab-sfx">
         <div class="v3-section">
-          <h3>EchoWave™ — Реалистичный 3D-Звук и Акустика (v3.0)</h3>
+          <h3>EchoWave™ — Реалистичный 3D-Звук, Взрывы и Акустика</h3>
           <div class="grid-btns">
             <button class="chip active" id="btnAudioMaster">🔊 3D Звук: ВКЛ</button>
             <button class="chip active" id="btnAudioReverb">🏙️ Эхо / Реверб: ВКЛ</button>
@@ -353,7 +436,7 @@
           </div>
 
           <label class="slider-label">
-            <span>Громкость акустики</span>
+            <span>Громкость акустики и взрывов</span>
             <strong id="valVolume">75%</strong>
           </label>
           <input type="range" id="rngVolume" min="0" max="100" value="75" />
@@ -366,17 +449,17 @@
 
           <div class="info-box" id="audioStatusBox">
             Акустический движок EchoWave™ HRTF:<br/>
+            • Взрывы → ударная волна + суббас 28 Гц + грохот осколков!<br/>
             • Металл/Золото → колокольные модальные гармоники<br/>
-            • Стекло/Рубин → кристаллический резонанс<br/>
-            • Мрамор/Керамика → каменный/матовый стук<br/>
+            • Прозрачное Стекло/Алмаз → хрустальный резонанс<br/>
             • Вода → 3D-всплеск пены и пузырьков по энергии удара (Дж)!
           </div>
         </div>
       </div>
 
-      <!-- TAB 7: MULTI-LANGUAGE SDK GENERATOR (C++, C, C#, PYTHON, HTML, JAVA) -->
+      <!-- TAB 8: MULTI-LANGUAGE SDK GENERATOR (C++, C, C#, PYTHON, HTML, JAVA) -->
       <div class="panel" id="tab-sdk">
-        <h3>Единый Движок под 6 языков программирования</h3>
+        <h3>Единый Движок + Библиотеки VFX/8K под 6 языков</h3>
         <div class="grid-btns-3" id="langGrid">
           <button class="chip active" data-lang="cpp">C++ (C++17)</button>
           <button class="chip" data-lang="c">C (ANSI C99)</button>

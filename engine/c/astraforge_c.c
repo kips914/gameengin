@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const float kSrScales[6] = { 1.00f, 0.85f, 0.72f, 0.62f, 0.50f, 0.38f };
+static const float kSrScales[6] = { 1.00f, 1.00f, 0.67f, 0.58f, 0.50f, 0.38f };
 static const int kTexW[4] = { 1920, 2560, 3840, 7680 };
 static const int kTexH[4] = { 1080, 1440, 2160, 4320 };
 
@@ -104,6 +104,32 @@ int af_add_rigid_body(AfEngine* eng, float mass_kg, float radius, AfVec3 pos) {
     b->inertia_principal.y = inert * 1.15f;
     b->inertia_principal.z = inert * 0.90f;
     return idx;
+}
+
+int af_trigger_realistic_explosion(AfEngine* eng, AfVec3 origin, int explosion_type) {
+    if (!eng) return 0;
+    float force = (explosion_type == 3) ? 17.5f : 11.5f;
+    float radius = (explosion_type == 3) ? 14.0f : 9.0f;
+    eng->explosion_flash_hdr = (explosion_type == 3) ? 8.2f : 5.4f;
+    int pushed = 0;
+    for (int i = 0; i < eng->body_count; i++) {
+        AfRigidBody* b = &eng->bodies[i];
+        float dx = b->position.x - origin.x;
+        float dy = b->position.y - origin.y;
+        float dz = b->position.z - origin.z;
+        float dist = sqrtf(dx * dx + dy * dy + dz * dz);
+        if (dist < radius) {
+            float falloff = 1.0f - dist / radius;
+            float inv_d = 1.0f / (dist > 0.15f ? dist : 0.15f);
+            float j = (force * falloff) * b->inv_mass;
+            b->velocity.x += dx * inv_d * j;
+            b->velocity.y += (dy * inv_d + 0.65f) * j;
+            b->velocity.z += dz * inv_d * j;
+            b->sleeping = 0;
+            pushed++;
+        }
+    }
+    return pushed;
 }
 
 void af_engine_step(AfEngine* eng, float dt) {

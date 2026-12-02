@@ -518,6 +518,13 @@ export class PhysicsWorld {
     }
   }
 
+  triggerExplosionImpulse(origin, radius = 8.5, impulse = 11.5) {
+    const ox = Array.isArray(origin) ? origin[0] : (origin?.x ?? 0);
+    const oy = Array.isArray(origin) ? origin[1] : (origin?.y ?? -0.8);
+    const oz = Array.isArray(origin) ? origin[2] : (origin?.z ?? 0);
+    this.triggerExplosion(new Vec3(ox, oy, oz), impulse, radius);
+  }
+
   _emitImpactEvent(x, y, z, joules, speed, soundClass, isWater = false) {
     this.lastImpactJoules = Math.max(this.lastImpactJoules * 0.85, joules);
     if (this.impactEvents.length >= this._maxImpactEventsPerStep) return;

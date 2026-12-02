@@ -6,8 +6,10 @@ namespace AstraForge
 {
     public enum EngineVersion { V2_1_0 = 210, V3_0_0 = 300 }
     public enum DeviceProfile { PC = 0, Mobile = 1 }
-    public enum AstraSRMode   { Off = 0, UltraQuality = 1, Quality = 2, Balanced = 3, Performance = 4, UltraPerf = 5 }
+    public enum AstraSRMode   { Off = 0, DLAA_2_0 = 1, UltraQuality = 1, Quality = 2, Balanced = 3, Performance = 4, UltraPerf = 5 }
     public enum TextureTier   { FHD_1080p = 0, QHD_2K = 1, UHD_4K = 2, Ultra_8K = 3 }
+    public enum OpticalMaterial { MirrorChrome = 0, CrystalGlass = 1, DiamondPrism = 2, EmeraldGlass = 3 }
+    public enum ExplosionType { ThermobaricHE = 0, PlasmaEMP = 1, MeteorStrike = 2, SupernovaCore = 3 }
 
     public struct Vec3
     {
@@ -46,13 +48,15 @@ namespace AstraForge
     /// </summary>
     public sealed class AstraForgeEngine
     {
-        private static readonly float[] SrScales = { 1.00f, 0.85f, 0.72f, 0.62f, 0.50f, 0.38f };
+        private static readonly float[] SrScales = { 1.00f, 1.00f, 0.67f, 0.58f, 0.50f, 0.38f };
         private static readonly int[] TexW = { 1920, 2560, 3840, 7680 };
         private static readonly int[] TexH = { 1080, 1440, 2160, 4320 };
 
         public EngineVersion Version { get; private set; }
         public DeviceProfile Platform { get; private set; }
         public AstraSRMode SuperResolution { get; set; } = AstraSRMode.Quality;
+        public OpticalMaterial HeroOpticalMaterial { get; set; } = OpticalMaterial.MirrorChrome;
+        public float ExplosionFlashHdr { get; private set; }
         public int ChronoFrameMultiplier { get; set; } = 2;
         public TextureTier ActiveTextureTier { get; set; } = TextureTier.Ultra_8K;
 
@@ -97,6 +101,28 @@ namespace AstraForge
         {
             int idx = Version == EngineVersion.V3_0_0 ? (int)ActiveTextureTier : 0;
             return (TexW[idx], TexH[idx]);
+        }
+
+        public int TriggerRealisticExplosion(Vec3 origin, ExplosionType type = ExplosionType.ThermobaricHE)
+        {
+            float force = type == ExplosionType.SupernovaCore ? 17.5f : 11.5f;
+            float radius = type == ExplosionType.SupernovaCore ? 14.0f : 9.0f;
+            ExplosionFlashHdr = type == ExplosionType.SupernovaCore ? 8.2f : 5.4f;
+            int pushed = 0;
+            foreach (var b in Bodies)
+            {
+                Vec3 d = b.Position - origin;
+                float dist = d.Length;
+                if (dist < radius)
+                {
+                    float falloff = 1.0f - dist / radius;
+                    float invD = 1.0f / Math.Max(0.15f, dist);
+                    float j = (force * falloff) / Math.Max(0.1f, b.MassKg);
+                    b.Velocity = b.Velocity + new Vec3(d.X * invD * j, (d.Y * invD + 0.65f) * j, d.Z * invD * j);
+                    pushed++;
+                }
+            }
+            return pushed;
         }
 
         public void Step(float dt)

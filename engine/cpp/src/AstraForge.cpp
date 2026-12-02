@@ -111,8 +111,29 @@ void UnifiedEngine::step(float dt) {
     }
 }
 
+int UnifiedEngine::triggerRealisticExplosion(const Vec3& origin, ExplosionType type) {
+    float force = (type == ExplosionType::SupernovaCore) ? 17.5f : 11.5f;
+    float radius = (type == ExplosionType::SupernovaCore) ? 14.0f : 9.0f;
+    explosionFlashHdr_ = (type == ExplosionType::SupernovaCore) ? 8.2f : 5.4f;
+    int pushed = 0;
+    for (auto& b : bodies_) {
+        Vec3 d = b.position - origin;
+        float dist = d.length();
+        if (dist < radius) {
+            float falloff = 1.0f - dist / radius;
+            float invD = 1.0f / std::max(0.15f, dist);
+            float j = (force * falloff) / std::max(0.1f, b.massKg);
+            b.velocity.x += d.x * invD * j;
+            b.velocity.y += (d.y * invD + 0.65f) * j;
+            b.velocity.z += d.z * invD * j;
+            pushed++;
+        }
+    }
+    return pushed;
+}
+
 float UnifiedEngine::effectiveRenderScale() const {
-    static const float kScales[6] = {1.00f, 0.85f, 0.72f, 0.62f, 0.50f, 0.38f};
+    static const float kScales[6] = {1.00f, 1.00f, 0.67f, 0.58f, 0.50f, 0.38f};
     if (version_ == EngineVersion::V3_0_0 && srMode_ != AstraSRMode::Off) {
         return kScales[static_cast<int>(srMode_)];
     }

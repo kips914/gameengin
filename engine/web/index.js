@@ -24,8 +24,10 @@ import { MESH_TYPES } from './renderer/meshFactory.js';
 import { MATERIAL_PRESETS, PATTERNS, cloneMaterial } from './renderer/materials.js';
 import { EngineProfiler, serializeSceneToJson } from './tools/engineTools.js';
 import { WorldMapManager, BackgroundTrafficManager, MAP_TYPES, MAP_NAMES, TRAFFIC_LOAD_NAMES } from './world/worldMapManager.js';
-import { HighResTextureManager, TEXTURE_RES_TIERS, TEXTURE_PRESETS } from './assets/textureManager.js';
+import { HighResTextureManager, TEXTURE_RES_TIERS, TEXTURE_PRESETS, TEXTURE_LIBRARY } from './assets/textureManager.js';
+import { EffectsLibraryManager, EXPLOSION_PRESETS, AMBIENT_VFX_PRESETS } from './library/effectsLibrary.js';
 import { SpatialAudioEngine } from './audio/spatialAudio.js';
+import { mountAstraSandbox } from './sandbox/builtInSandbox.js';
 import {
   ANIM_MODES,
   AnimationController,
@@ -47,19 +49,25 @@ export {
   CHRONOFRAME_MODES,
   TEXTURE_RES_TIERS,
   TEXTURE_PRESETS,
+  TEXTURE_LIBRARY,
+  EXPLOSION_PRESETS,
+  AMBIENT_VFX_PRESETS,
   ANIM_MODES,
   NEUTRAL_WATER_MASS_KG,
   cloneMaterial,
   serializeSceneToJson,
   parseObjModel,
   parseFbxModel,
-  parseJsonModel
+  parseJsonModel,
+  mountAstraSandbox
 };
 
 function materialSoundClassForPreset(presetIndex) {
-  if (presetIndex === 0 || presetIndex === 1) return 0; // Mirror / Gold -> Metal Bell
-  if (presetIndex === 2 || presetIndex === 3 || presetIndex === 7) return 1; // Glass / Ruby / Holo -> Crystal
-  if (presetIndex === 4) return 2; // Marble -> Stone
+  const mat = MATERIAL_PRESETS[presetIndex];
+  if (!mat) return 0;
+  if (mat.metallic > 0.7 && mat.roughness < 0.4) return 0; // Mirror / Gold -> Metal Bell
+  if (mat.transmission > 0.4 || mat.key === 'ruby' || mat.key === 'hologram') return 1; // Glass / Diamond / Ruby -> Crystal
+  if (mat.key === 'marble') return 2; // Marble -> Stone
   return 3; // Ceramic / Carbon -> Matte Knock
 }
 
@@ -111,6 +119,7 @@ export class AstraForgeEngine {
     this.trafficManager = new BackgroundTrafficManager();
     this.renderer = new WebGL2Renderer(gl);
     this.textureManager = new HighResTextureManager(gl);
+    this.effectsLibrary = new EffectsLibraryManager();
     this.audio = new SpatialAudioEngine();
     this.animController = new AnimationController();
     this.profiler = new EngineProfiler();
@@ -276,6 +285,30 @@ export class AstraForgeEngine {
     this.trafficManager.rebuildActors(this.worldMap.currentMap, this.physics.floorY);
   }
 
+  setTrafficLevel(level) {
+    this.setTrafficLoadLevel(level);
+  }
+
+  get heroMatIndex() {
+    return this.currentMaterialIndex;
+  }
+
+  get touchDragsObject() {
+    return this.touchMode === 'object';
+  }
+
+  set touchDragsObject(v) {
+    this.touchMode = v ? 'object' : 'camera';
+  }
+
+  resetViewAndObject() {
+    this.camera.yaw = 0.48;
+    this.camera.pitch = 0.34;
+    this.camera.distance = this.worldMap.currentMap === MAP_TYPES.STUDIO ? 4.15 : 6.8;
+    this.setHeroScale(1.0);
+    this.resetHeroToCenter();
+  }
+
   resetHeroToCenter() {
     const spawnY = this.physics.gravityEnabled ? 0.85 : 0.15;
     this.hero.position.set(0, spawnY, 0);
@@ -396,7 +429,7 @@ export class AstraForgeEngine {
       this._spawnIdx++;
       dynCount++;
       const shape = this._spawnIdx % 6;
-      const matIdx = (this._spawnIdx * 2) % MATERIAL_PRESETS.length;
+      const matIdx = this._spawnIdx % MATERIAL_PRESETS.length;
       const mat = cloneMaterial(MATERIAL_PRESETS[matIdx]);
       const e = new Entity3D(this.nextId++, 'DynBody' + this._spawnIdx, shape, mat);
       e.isDynamicSpawn = true;
@@ -427,6 +460,35 @@ export class AstraForgeEngine {
       if (idx >= 0) this.physics.bodies.splice(idx, 1);
       return false;
     });
+  }
+
+  /**
+   * Triggers a full realistic multi-effect 3D explosion (Fireball + Shockwave + Sparks + Smoke +
+   * Dynamic Point-Light + Physics Blast Wave + Camera Shake + 3D Detonation Audio)!
+   */
+  triggerRealisticExplosion(type = this.effectsLibrary.selectedExplosionType, customOrigin = null) {
+    let preset = null;
+    if (typeof type === 'string') {
+      preset = EXPLOSION_PRESETS.find((p) => p.key === type);
+    } else {
+      preset = EXPLOSION_PRESETS[type | 0];
+    }
+    if (!preset) preset = EXPLOSION_PRESETS[0];
+
+    if (!this.physics.gravityEnabled) {
+      this.setGravity(true);
+    }
+    const origin = customOrigin || {
+      x: this.hero ? this.hero.position.x * 0.35 : 0,
+      y: Math.max(this.physics.floorY + 0.18, (this.hero ? this.hero.position.y : 0) - 0.35),
+      z: this.hero ? this.hero.position.z * 0.35 : 0
+    };
+    this.effectsLibrary.triggerExplosion(origin, preset.id, 1.0);
+    this.physics.triggerExplosionImpulse([origin.x, origin.y - 0.35, origin.z], preset.blastRadius, preset.impulse);
+    if (this.engineVersion === '3.0.0') {
+      this.audio.triggerExplosionSound(origin, preset.id, preset.id === 3 ? 1.35 : 1.0);
+    }
+    return preset;
   }
 
   applyGraphicsPreset(preset) {
@@ -507,6 +569,10 @@ export class AstraForgeEngine {
     if (this.keysDown.has('KeyQ')) this.camera.target.y = Math.max(-1.0, this.camera.target.y - speed * 0.75);
   }
 
+  get heroEntity() {
+    return this.hero;
+  }
+
   step(dt) {
     this.elapsedSec += dt;
     this._updateDesktopWasdCamera(dt);
@@ -567,6 +633,7 @@ export class AstraForgeEngine {
       }
     }
     this.trafficManager.update(dt, this.elapsedSec);
+    this.effectsLibrary.update(dt, this);
 
     const dpr = Math.min(window.devicePixelRatio || 1, this.platformMode === 'mobile' ? 1.75 : 2.0);
     const sw = Math.max(1, Math.floor(this.canvas.clientWidth * dpr));
@@ -578,15 +645,16 @@ export class AstraForgeEngine {
 
     const cp = Math.cos(this.camera.pitch), sp = Math.sin(this.camera.pitch);
     const cy = Math.cos(this.camera.yaw), sy = Math.sin(this.camera.yaw);
+    const shk = this.effectsLibrary.shakeOffset;
     this.camera.position.set(
-      this.camera.target.x + this.camera.distance * cp * sy,
-      this.camera.target.y + this.camera.distance * sp,
-      this.camera.target.z + this.camera.distance * cp * cy
+      this.camera.target.x + this.camera.distance * cp * sy + shk[0],
+      this.camera.target.y + this.camera.distance * sp + shk[1],
+      this.camera.target.z + this.camera.distance * cp * cy + shk[2]
     );
     this.camera.view.lookAt(this.camera.position, this.camera.target, new Vec3(0, 1, 0));
-    this.camera.proj.perspective((this.camera.fov * Math.PI) / 180, sw / Math.max(1, sh), 0.12, 160.0);
+    this.camera.proj.perspective(this.camera.fov, sw / Math.max(1, sh), 0.12, 160.0);
     Mat4.multiply(this.camera.proj, this.camera.view, this.camera.vp);
-    Mat4.invert(this.camera.vp, this.camera.invVP);
+    this.camera.vp.invert(this.camera.invVP);
 
     // Update EchoWave™ 3D Spatial Audio Listener & Drain Physical Collision Acoustics
     if (this.engineVersion === '3.0.0' && this.audio.enabled) {

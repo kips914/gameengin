@@ -10,8 +10,10 @@ namespace astraforge {
 
 enum class EngineVersion { V2_1_0 = 210, V3_0_0 = 300 };
 enum class DeviceProfile { PC_Desktop = 0, Mobile_Phone = 1 };
-enum class AstraSRMode   { Off = 0, UltraQuality = 1, Quality = 2, Balanced = 3, Performance = 4, UltraPerf = 5 };
+enum class AstraSRMode   { Off = 0, DLAA_2_0 = 1, UltraQuality = 1, Quality = 2, Balanced = 3, Performance = 4, UltraPerf = 5 };
 enum class TextureTier   { FHD_1080p = 0, QHD_2K = 1, UHD_4K = 2, Ultra_8K = 3 };
+enum class OpticalPreset { MirrorChrome = 0, CrystalGlass = 1, DiamondPrism = 2, EmeraldGlass = 3 };
+enum class ExplosionType { ThermobaricHE = 0, PlasmaEMP = 1, MeteorStrike = 2, SupernovaCore = 3 };
 
 struct Vec3 {
     float x = 0.0f, y = 0.0f, z = 0.0f;
@@ -69,6 +71,8 @@ public:
     void setAstraSR(AstraSRMode mode) { srMode_ = mode; }
     void setChronoFrameMultiplier(int mult) { chronoMult_ = (mult < 1 ? 1 : (mult > 3 ? 3 : mult)); }
     void setTextureTier(TextureTier tier) { texTier_ = tier; }
+    void setOpticalMaterial(OpticalPreset preset) { opticalPreset_ = preset; }
+    int triggerRealisticExplosion(const Vec3& origin, ExplosionType type = ExplosionType::ThermobaricHE);
     void setWind(const Vec3& w, bool enabled) { windVel_ = w; windEnabled_ = enabled; }
     void setWaterBuoyancy(bool enabled) { buoyancyEnabled_ = enabled; }
 
@@ -83,6 +87,7 @@ public:
 
     float lastAeroDragN() const { return lastAeroDragN_; }
     float lastImpactJoules() const { return lastImpactJoules_; }
+    float explosionFlashHdr() const { return explosionFlashHdr_; }
     const std::vector<RigidBody3D>& bodies() const { return bodies_; }
 
 private:
@@ -91,6 +96,8 @@ private:
     AstraSRMode srMode_ = AstraSRMode::Quality;
     int chronoMult_ = 2;
     TextureTier texTier_ = TextureTier::Ultra_8K;
+    OpticalPreset opticalPreset_ = OpticalPreset::MirrorChrome;
+    float explosionFlashHdr_ = 0.0f;
 
     bool fluxPhysEnabled_ = true;
     bool windEnabled_ = true;

@@ -101,6 +101,11 @@ public final class ShaderProgram {
         if (l >= 0) GLES30.glUniform3f(l, x, y, z);
     }
 
+    public void setVec4(String name, float x, float y, float z, float w) {
+        int l = loc(name);
+        if (l >= 0) GLES30.glUniform4f(l, x, y, z, w);
+    }
+
     public void setVec4Array(String name, int count, float[] values) {
         int l = loc(name);
         if (l >= 0 && count > 0) GLES30.glUniform4fv(l, count, values, 0);

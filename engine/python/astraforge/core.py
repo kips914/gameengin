@@ -26,12 +26,27 @@ class DeviceProfile(IntEnum):
 
 
 class AstraSRMode(IntEnum):
-    OFF = 0            # 100%
-    ULTRA_QUALITY = 1  # 85%
-    QUALITY = 2        # 72%
-    BALANCED = 3       # 62%
-    PERFORMANCE = 4    # 50%
-    ULTRA_PERF = 5     # 38%
+    OFF = 0            # 100% Native
+    DLAA_2_0 = 1       # 100% Native + YCoCg TAA + RCAS 2.0
+    ULTRA_QUALITY = 1  # Alias
+    QUALITY = 2        # 67% (Astra DLSS 2.0 Quality)
+    BALANCED = 3       # 58% (Astra DLSS 2.0 Balanced)
+    PERFORMANCE = 4    # 50% (Astra DLSS 2.0 Performance)
+    ULTRA_PERF = 5     # 38% (Astra DLSS 2.0 UltraPerf)
+
+
+class OpticalMaterial(IntEnum):
+    MIRROR_CHROME = 0     # 100% Reflective Mirror
+    CRYSTAL_GLASS = 1     # See-Through Refractive Glass (IOR 1.52, Transmission 0.94)
+    DIAMOND_PRISM = 2     # Dispersive Crystal Prism (IOR 2.42, Transmission 0.96)
+    EMERALD_GLASS = 3     # Tinted Optical Glass (IOR 1.62, Transmission 0.88)
+
+
+class ExplosionPreset(IntEnum):
+    THERMOBARIC_HE = 0
+    PLASMA_EMP = 1
+    METEOR_STRIKE = 2
+    SUPERNOVA_CORE = 3
 
 
 class TextureTier(IntEnum):
@@ -41,8 +56,13 @@ class TextureTier(IntEnum):
     ULTRA_8K = 3
 
 
-SR_SCALES = (1.00, 0.85, 0.72, 0.62, 0.50, 0.38)
+SR_SCALES = (1.00, 1.00, 0.67, 0.58, 0.50, 0.38)
 TEX_DIMS = ((1920, 1080), (2560, 1440), (3840, 2160), (7680, 4320))
+ASTRA_TEX_PRESETS = (
+    "none", "carbon_8k", "titanium_scifi", "granite_relief", "calib_grid_8k",
+    "damascus_steel", "italian_marble", "oak_parquet", "solar_gold_foil",
+    "red_brick_relief", "cyber_circuit_neon", "basalt_lava_glow"
+)
 
 
 @dataclass
@@ -81,8 +101,45 @@ class AstraForgeEngine:
         self.floor_y = -1.25
         self.last_aero_drag_n = 0.0
         self.last_impact_joules = 0.0
+        self.hero_optical_material = OpticalMaterial.MIRROR_CHROME
+        self.active_texture_preset = "none"
+        self.explosion_flash_hdr = 0.0
+        self.camera_shake_trauma = 0.0
         self.bodies: List[RigidBody3D] = []
         self.set_engine_version(version)
+
+    def set_optical_material(self, preset: OpticalMaterial) -> Dict[str, float]:
+        self.hero_optical_material = preset
+        specs = {
+            OpticalMaterial.MIRROR_CHROME: {"metallic": 1.0, "roughness": 0.015, "transmission": 0.0, "ior": 1.50},
+            OpticalMaterial.CRYSTAL_GLASS: {"metallic": 0.0, "roughness": 0.020, "transmission": 0.94, "ior": 1.52},
+            OpticalMaterial.DIAMOND_PRISM: {"metallic": 0.0, "roughness": 0.012, "transmission": 0.96, "ior": 2.42},
+            OpticalMaterial.EMERALD_GLASS: {"metallic": 0.0, "roughness": 0.035, "transmission": 0.88, "ior": 1.62},
+        }
+        return specs[preset]
+
+    def trigger_realistic_explosion(
+        self, origin: Tuple[float, float, float] = (0.0, -0.5, 0.0), preset: ExplosionPreset = ExplosionPreset.THERMOBARIC_HE
+    ) -> Dict[str, float]:
+        force = 17.5 if preset == ExplosionPreset.SUPERNOVA_CORE else 11.5
+        radius = 14.0 if preset == ExplosionPreset.SUPERNOVA_CORE else 9.0
+        self.explosion_flash_hdr = 8.2 if preset == ExplosionPreset.SUPERNOVA_CORE else 5.4
+        self.camera_shake_trauma = min(1.0, self.camera_shake_trauma + 0.85)
+        pushed = 0
+        for b in self.bodies:
+            dx = b.position[0] - origin[0]
+            dy = b.position[1] - origin[1]
+            dz = b.position[2] - origin[2]
+            dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+            if dist < radius:
+                falloff = 1.0 - dist / radius
+                inv_d = 1.0 / max(0.15, dist)
+                j = (force * falloff) / max(0.1, b.mass_kg)
+                b.velocity[0] += dx * inv_d * j
+                b.velocity[1] += (dy * inv_d + 0.65) * j
+                b.velocity[2] += dz * inv_d * j
+                pushed += 1
+        return {"hdr_flash": self.explosion_flash_hdr, "radius_m": radius, "bodies_pushed": pushed}
 
     def set_engine_version(self, version: EngineVersion) -> None:
         self.version = version

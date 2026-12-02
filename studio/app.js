@@ -4,11 +4,16 @@ import {
   MAP_NAMES,
   ASTRASR_MODES,
   NEUTRAL_WATER_MASS_KG,
+  EXPLOSION_PRESETS,
+  AMBIENT_VFX_PRESETS,
+  TEXTURE_LIBRARY,
   serializeSceneToJson
 } from '../engine/web/index.js';
 
 const canvas = document.getElementById('glCanvas');
 const engine = new AstraForgeEngine(canvas);
+
+let selectedExplosionIndex = 0;
 
 // Sync initial Platform Mode UI (Phone vs PC)
 function applyPlatformLayout(mode) {
@@ -18,8 +23,8 @@ function applyPlatformLayout(mode) {
     b.classList.toggle('active', b.dataset.plat === mode);
   });
   document.getElementById('viewportHint').textContent = mode === 'mobile'
-    ? 'Телефон: 1 палец — крутить • 2 пальца — зум • 2× тап — импульс • «В центр» — возврат'
-    : 'ПК: ЛКМ — крутить объект • ПКМ — обзор камеры • WASD/QE — полёт • Колесо — зум • Пробел — импульс';
+    ? 'Телефон: 1 палец — крутить • 2 пальца — зум • 2× тап / 💥 — Реалистичный Взрыв! • 🪞/💎 — Зеркало/Стекло'
+    : 'ПК: ЛКМ — крутить • ПКМ — камера • WASD/QE — полёт • X / Пробел — Реалистичный Взрыв! • 1..9 — Материалы';
   refreshSdkCode();
 }
 applyPlatformLayout(engine.platformMode);
@@ -32,10 +37,12 @@ function applyEngineVersionUI(ver) {
   document.querySelectorAll('#versionSwitch .ver-btn').forEach((b) => {
     b.classList.toggle('active', b.dataset.ver === ver);
   });
-  document.getElementById('appTitle').textContent = `AstraForge 3D Unified App — Движок v${ver}`;
+  document.getElementById('appTitle').textContent = isV21
+    ? `AstraForge 3D Unified App — Движок v2.1.0`
+    : `AstraForge 3D Unified App — Движок v3.0.0 (HDR + Astra DLSS 2.0)`;
   document.getElementById('appSubtitle').textContent = isV21
-    ? 'Классическое ядро v2.1.0: LiteRay™ • HyperOpt™ • 8 PBR Материалов • Мегаполис 72×72м'
-    : 'Ядро v3.0.0: FluxPhys™ • AstraSR™ (DLSS) • ChronoFrame™ (Кадры) • OBJ/FBX/JSON • 1080p–8K • 3D Звук';
+    ? 'Классическое ядро v2.1.0: LiteRay™ • HyperOpt™ • Зеркало и Прозрачное Стекло • Мегаполис 72×72м'
+    : 'AstraSR™ 2.0 • Зеркало и Прозрачное Стекло • Реалистичные Взрывы • Библиотека AstraVFX™ & AstraTex™ 8K';
   refreshSdkCode();
 }
 
@@ -47,24 +54,38 @@ document.querySelectorAll('#platformSwitch .ver-btn').forEach((btn) => {
   btn.addEventListener('click', () => applyPlatformLayout(btn.dataset.plat));
 });
 
-// Desktop PC Keyboard (WASD/QE + Space Impulse + 1..8 Material Hotkeys)
+// Unified Realistic Explosion Trigger (AstraVFX™ + FluxPhys™ + EchoWave™ + Camera Shake)
+function fireSelectedExplosion() {
+  engine.audio.ensureContext();
+  if (!engine.physics.gravityEnabled && engine.getDynamicSpawnCount() === 0) {
+    // Spawn 6 lightweight debris bodies on first blast if none are out yet so shockwave physics is immediately visible!
+    engine.spawnDynamicBodies(6);
+  } else if (!engine.physics.gravityEnabled) {
+    engine.setGravity(true);
+  }
+  syncGravityUI();
+  const preset = engine.triggerRealisticExplosion(selectedExplosionIndex);
+  const vfxBox = document.getElementById('vfxStatusBox');
+  if (vfxBox && preset) {
+    vfxBox.textContent =
+      `💥 Детонация: ${preset.name}\n` +
+      `Слои: вспышка ядра + огненный шар + ударное кольцо + искры + столб дыма + свет + 3D-акустика!\n` +
+      `Активно 3D-частиц в пуле GPU: ${engine.effectsLibrary.activeParticleCount}`;
+  }
+}
+
+// Desktop PC Keyboard (WASD/QE + E/Space Realistic Explosion + 1..9/0 Material Hotkeys)
 window.addEventListener('keydown', (e) => {
   if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
   engine.keysDown.add(e.code);
-  if (e.code === 'Space') {
+  if (e.code === 'KeyX' || e.code === 'Space') {
     e.preventDefault();
-    engine.audio.ensureContext();
-    if (!engine.hero.rigidBody.isKinematic) {
-      engine.physics.triggerExplosion();
-      engine.audio.playImpulseBlast3D(0, 0, 0);
-    } else {
-      engine.spinVelY += 7.0;
-      engine.spinVelX -= 2.5;
-    }
-  } else if (e.code >= 'Digit1' && e.code <= 'Digit8') {
+    fireSelectedExplosion();
+  } else if (e.code >= 'Digit1' && e.code <= 'Digit9') {
     const mIdx = Number(e.code.slice(5)) - 1;
-    const chip = document.querySelector(`#matGrid .chip[data-mat="${mIdx}"]`);
-    if (chip) chip.click();
+    selectMaterialIndex(mIdx);
+  } else if (e.code === 'Digit0') {
+    selectMaterialIndex(9);
   }
 });
 window.addEventListener('keyup', (e) => engine.keysDown.delete(e.code));
@@ -131,14 +152,7 @@ canvas.addEventListener('wheel', (e) => {
 }, { passive: false });
 
 canvas.addEventListener('dblclick', () => {
-  engine.audio.ensureContext();
-  if (!engine.hero.rigidBody.isKinematic) {
-    engine.physics.triggerExplosion();
-    engine.audio.playImpulseBlast3D(0, 0, 0);
-  } else {
-    engine.spinVelY += 7.0;
-    engine.spinVelX -= 2.5;
-  }
+  fireSelectedExplosion();
 });
 
 // Fullscreen button for PC
@@ -254,66 +268,96 @@ btnAutoRotate.addEventListener('click', () => {
 
 const btnTouchMode = document.getElementById('btnTouchMode');
 btnTouchMode.addEventListener('click', () => {
-  engine.touchMode = engine.touchMode === 'object' ? 'camera' : 'object';
-  btnTouchMode.textContent = engine.touchMode === 'object' ? 'Курсор: Объект' : 'Курсор: Камера';
-});
-
-document.getElementById('btnResetTransform').addEventListener('click', () => {
-  engine.resetHeroToCenter();
-  engine.camera.yaw = 0.48;
-  engine.camera.pitch = 0.34;
-  engine.camera.distance = engine.worldMap.currentMap === 0 ? 4.15 : 6.8;
+  engine.touchDragsObject = !engine.touchDragsObject;
+  btnTouchMode.classList.toggle('active', engine.touchDragsObject);
+  btnTouchMode.textContent = engine.touchDragsObject ? 'Курсор: Объект' : 'Курсор: Камера';
 });
 
 const rngScale = document.getElementById('rngScale');
 const valScale = document.getElementById('valScale');
+document.getElementById('btnResetTransform').addEventListener('click', () => {
+  engine.resetViewAndObject();
+  rngScale.value = 100;
+  valScale.textContent = '1.00x';
+});
+
 rngScale.addEventListener('input', () => {
   const s = Number(rngScale.value) / 100;
   valScale.textContent = s.toFixed(2) + 'x';
   engine.setHeroScale(s);
 });
 
-// Material Selector & 1080p-8K Textures
+// Optical Materials (Mirror, See-Through Glass, Diamond Prism, PBR) & Sliders
 const rngRough = document.getElementById('rngRough');
+const rngTrans = document.getElementById('rngTrans');
 const rngMetal = document.getElementById('rngMetal');
 const valRough = document.getElementById('valRough');
+const valTrans = document.getElementById('valTrans');
 const valMetal = document.getElementById('valMetal');
+const btnQuickMirror = document.getElementById('btnQuickMirror');
+const btnQuickGlass = document.getElementById('btnQuickGlass');
+
+function selectMaterialIndex(idx) {
+  const clamped = Math.max(0, Math.min(MATERIAL_PRESETS.length - 1, idx));
+  document.querySelectorAll('#matGrid .chip').forEach((b) => {
+    b.classList.toggle('active', Number(b.dataset.mat) === clamped);
+  });
+  engine.setHeroMaterial(clamped);
+  const m = MATERIAL_PRESETS[clamped];
+  const trans = m.transmission ?? 0;
+  rngRough.value = Math.max(1, Math.round(m.roughness * 100));
+  rngTrans.value = Math.round(trans * 100);
+  rngMetal.value = Math.round(m.metallic * 100);
+  valRough.textContent = m.roughness.toFixed(2);
+  valTrans.textContent = trans.toFixed(2);
+  valMetal.textContent = m.metallic.toFixed(2);
+
+  btnQuickMirror.classList.toggle('active', clamped === 0);
+  btnQuickGlass.classList.toggle('active', clamped >= 1 && clamped <= 3);
+  refreshSdkCode();
+}
 
 document.querySelectorAll('#matGrid .chip').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('#matGrid .chip').forEach((b) => b.classList.remove('active'));
-    btn.classList.add('active');
-    const idx = Number(btn.dataset.mat);
-    engine.setHeroMaterial(idx);
-    const p = MATERIAL_PRESETS[idx];
-    rngRough.value = Math.round(p.roughness * 100);
-    rngMetal.value = Math.round(p.metallic * 100);
-    valRough.textContent = p.roughness.toFixed(2);
-    valMetal.textContent = p.metallic.toFixed(2);
-  });
+  btn.addEventListener('click', () => selectMaterialIndex(Number(btn.dataset.mat)));
+});
+
+btnQuickMirror.addEventListener('click', () => selectMaterialIndex(0));
+btnQuickGlass.addEventListener('click', () => {
+  // Toggle between Crystal See-Through Glass (1) and Diamond Prism (2) on repeat click!
+  const nextIdx = engine.heroMatIndex === 1 ? 2 : 1;
+  selectMaterialIndex(nextIdx);
 });
 
 rngRough.addEventListener('input', () => {
-  const r = Math.max(0.015, Number(rngRough.value) / 100);
+  const r = Number(rngRough.value) / 100;
   engine.hero.material.roughness = r;
   valRough.textContent = r.toFixed(2);
 });
+
+rngTrans.addEventListener('input', () => {
+  const tr = Number(rngTrans.value) / 100;
+  engine.hero.material.transmission = tr;
+  if (tr > 0.05 && (!engine.hero.material.ior || engine.hero.material.ior < 1.1)) {
+    engine.hero.material.ior = 1.52;
+  }
+  valTrans.textContent = tr.toFixed(2);
+});
+
 rngMetal.addEventListener('input', () => {
   const m = Number(rngMetal.value) / 100;
   engine.hero.material.metallic = m;
   valMetal.textContent = m.toFixed(2);
 });
 
+// 1080p - 8K Texture Resolution & 12-Surface AstraTex™ Library
 function updateTexReadout() {
   const tm = engine.textureManager;
-  if (tm.currentPresetId === 0) {
-    document.getElementById('texStatusBox').textContent =
-      `Текстуры: процедурный PBR шейдер | Макс. GPU лимит: ${tm.maxGpuTexSize}px | Aniso: ${tm.maxAnisotropy}×`;
-  } else {
-    const srcLabel = tm.customImageName ? `Файл: ${tm.customImageName}` : `GPU PBR Пресет #${tm.currentPresetId}`;
-    document.getElementById('texStatusBox').textContent =
-      `${srcLabel}\nАктивное GPU разрешение: ${tm.allocatedW}×${tm.allocatedH} (${tm.currentTierId.toUpperCase()})\nПамять мип-пирамиды: ${tm.vramMegabytes} МБ VRAM | Фильтрация: Aniso ${Math.min(16, tm.maxAnisotropy)}×`;
-  }
+  const presetObj = TEXTURE_LIBRARY[tm.currentPresetId] || TEXTURE_LIBRARY[0];
+  document.getElementById('texStatusBox').textContent = tm.currentPresetId === 0
+    ? `Библиотека AstraTex™: чистый материал без текстуры (0 МБ доп. VRAM)`
+    : `Поверхность AstraTex™: ${presetObj.name}\n` +
+      `Формат: ${tm.currentTierId.toUpperCase()} (${tm.allocatedW}×${tm.allocatedH}, Рельеф + Anisotropic 16×)\n` +
+      `Память GPU VRAM (с Mip-пирамидой): ~${tm.vramMegabytes.toFixed(1)} МБ`;
   refreshSdkCode();
 }
 
@@ -321,6 +365,12 @@ document.querySelectorAll('#texResGrid .chip').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('#texResGrid .chip').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
+    if (engine.textureManager.currentPresetId === 0) {
+      engine.textureManager.setTexturePreset(1);
+      document.querySelectorAll('#texPresetGrid .chip').forEach((b) => {
+        b.classList.toggle('active', b.dataset.texp === '1');
+      });
+    }
     engine.textureManager.setResolutionTier(btn.dataset.texres);
     updateTexReadout();
   });
@@ -330,7 +380,14 @@ document.querySelectorAll('#texPresetGrid .chip').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('#texPresetGrid .chip').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
-    engine.textureManager.setTexturePreset(Number(btn.dataset.texp));
+    const pIdx = Number(btn.dataset.texp);
+    engine.textureManager.setTexturePreset(pIdx);
+    // If glass/mirror was at 100% chrome or 96% clear glass, slightly adapt roughness when a stone/lava texture is applied so surface relief is clearly visible
+    if (pIdx > 0 && engine.heroMatIndex === 0 && engine.hero.material.roughness < 0.14) {
+      engine.hero.material.roughness = 0.16;
+      rngRough.value = 16;
+      valRough.textContent = '0.16';
+    }
     updateTexReadout();
   });
 });
@@ -338,12 +395,62 @@ document.querySelectorAll('#texPresetGrid .chip').forEach((btn) => {
 document.getElementById('fileTexInput').addEventListener('change', (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
-  document.querySelectorAll('#texPresetGrid .chip').forEach((b) => b.classList.remove('active'));
-  engine.textureManager.loadCustomImageFile(file, () => updateTexReadout());
+  engine.textureManager.loadCustomImageFile(file, (w, h, name) => {
+    document.querySelectorAll('#texPresetGrid .chip').forEach((b) => b.classList.remove('active'));
+    document.getElementById('texStatusBox').textContent =
+      `Пользовательская текстура: ${name} (${w}×${h}, Anisotropic 16× + Mipmaps)`;
+  });
 });
-updateTexReadout();
 
-// Maps & Background Traffic
+// AstraVFX™ Explosions, Continuous Ambient 3D Particles & Optical Glare Controls
+document.getElementById('btnQuickBlast').addEventListener('click', fireSelectedExplosion);
+document.getElementById('btnTriggerBlastMain').addEventListener('click', fireSelectedExplosion);
+
+document.querySelectorAll('#expPresetGrid .chip').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#expPresetGrid .chip').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    selectedExplosionIndex = Number(btn.dataset.exp);
+    fireSelectedExplosion();
+    refreshSdkCode();
+  });
+});
+
+document.querySelectorAll('#ambientVfxGrid .chip').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#ambientVfxGrid .chip').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    const vfxIdx = Number(btn.dataset.vfx);
+    const preset = engine.effectsLibrary.setAmbientPreset(vfxIdx);
+    document.getElementById('vfxStatusBox').textContent =
+      `Атмосферный эффект AstraVFX™: ${preset.name}\n${preset.desc}`;
+    refreshSdkCode();
+  });
+});
+
+document.getElementById('chkHdrBloom').addEventListener('change', (e) => {
+  engine.effectsLibrary.hdrBloomEnabled = e.target.checked;
+});
+document.getElementById('chkLensFlare').addEventListener('change', (e) => {
+  engine.effectsLibrary.lensFlareEnabled = e.target.checked;
+});
+document.getElementById('chkDispersion').addEventListener('change', (e) => {
+  engine.effectsLibrary.chromaticDispersion = e.target.checked;
+});
+document.getElementById('chkCamShake').addEventListener('change', (e) => {
+  engine.effectsLibrary.cameraShakeEnabled = e.target.checked;
+});
+
+const rngBloom = document.getElementById('rngBloom');
+const valBloom = document.getElementById('valBloom');
+rngBloom.addEventListener('input', () => {
+  const b = Number(rngBloom.value) / 100;
+  engine.effectsLibrary.bloomStrength = b;
+  engine.effectsLibrary.flareIntensity = b;
+  valBloom.textContent = b.toFixed(2) + '×';
+});
+
+// Maps & Moving Background Traffic
 document.querySelectorAll('#mapGrid .chip').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('#mapGrid .chip').forEach((b) => b.classList.remove('active'));
@@ -357,18 +464,19 @@ document.querySelectorAll('#trafficGrid .chip').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('#trafficGrid .chip').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
-    engine.setTrafficLoadLevel(Number(btn.dataset.traffic));
+    engine.setTrafficLevel(Number(btn.dataset.traffic));
   });
 });
 
-// Physics & FluxPhys™ Controls
+// FluxPhys™ Custom Multi-Parameter Physics, Gravity & Water
 const btnGravity = document.getElementById('btnGravity');
 const btnWater = document.getElementById('btnWater');
 const btnQuickWater = document.getElementById('btnQuickWater');
 
 function syncGravityUI() {
-  btnGravity.classList.toggle('active', engine.physics.gravityEnabled);
-  btnGravity.textContent = engine.physics.gravityEnabled ? 'Гравитация: ВКЛ' : 'Гравитация: ВЫКЛ';
+  const g = engine.physics.gravityEnabled;
+  btnGravity.classList.toggle('active', g);
+  btnGravity.textContent = g ? 'Гравитация: ВКЛ' : 'Гравитация: ВЫКЛ';
 }
 
 function setWaterActive(enabled) {
@@ -448,15 +556,7 @@ document.getElementById('btnSpawn15').addEventListener('click', () => {
   engine.spawnDynamicBodies(15);
   syncGravityUI();
 });
-document.getElementById('btnExplosion').addEventListener('click', () => {
-  engine.audio.ensureContext();
-  if (!engine.physics.gravityEnabled) {
-    engine.setGravity(true);
-    syncGravityUI();
-  }
-  engine.physics.triggerExplosion();
-  engine.audio.playImpulseBlast3D(0, 0, 0);
-});
+document.getElementById('btnExplosion').addEventListener('click', fireSelectedExplosion);
 document.getElementById('btnClearBodies').addEventListener('click', () => engine.clearDynamicBodies());
 
 const btnSpring = document.getElementById('btnSpring');
@@ -489,7 +589,7 @@ btnCloth.addEventListener('click', () => {
   btnCloth.textContent = engine.physics.cloth.enabled ? 'Мягкая ткань (Verlet): ВКЛ' : 'Мягкая ткань (Verlet): ВЫКЛ';
 });
 
-// AstraSR™ (DLSS), ChronoFrame™ (FrameGen) & Graphics Optimization
+// AstraSR™ 2.0 (Astra DLSS 2.0), ChronoFrame™ (FrameGen) & Graphics Optimization
 document.querySelectorAll('#astraSrGrid .chip').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('#astraSrGrid .chip').forEach((b) => b.classList.remove('active'));
@@ -518,6 +618,9 @@ document.querySelectorAll('#presetGrid .chip').forEach((btn) => {
     document.querySelectorAll('#presetGrid .chip').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
     engine.applyGraphicsPreset(btn.dataset.preset);
+    if (btn.dataset.preset === 'ultra') {
+      engine.astraSR.setMode(1); // DLAA 2.0 on Ultra!
+    }
     chkLiteRay.checked = engine.liteRay.enabled;
     chkHyperOpt.checked = engine.hyperOpt.enabled;
     chkNanoGI.checked = engine.nanoGI.enabled;
@@ -618,25 +721,31 @@ function buildSdkSnippet(lang) {
   const srMode = engine.astraSR.mode;
   const fgMult = engine.chronoFrame.getMultiplier(ver);
   const texTier = engine.textureManager.currentTierId.toUpperCase();
+  const texId = TEXTURE_LIBRARY[engine.textureManager.currentPresetId]?.key || 'carbon_kevlar';
+  const matId = MATERIAL_PRESETS[engine.heroMatIndex]?.id || 'glass';
+  const expId = EXPLOSION_PRESETS[selectedExplosionIndex]?.key || 'thermobaric';
+  const vfxId = AMBIENT_VFX_PRESETS[engine.effectsLibrary.ambientPresetIndex]?.key || 'fire_embers';
   const modelName = engine.loadedModelInfo ? engine.loadedModelInfo.name : 'hero_mech.fbx';
 
   if (lang === 'cpp') {
-    return `// AstraForge 3D Engine — C++17 SDK (engine/cpp/include/astraforge/AstraForge.hpp)
+    return `// AstraForge 3D Engine — C++17 SDK (Astra DLSS 2.0 + AstraVFX™ + AstraTex™)
 #include "astraforge/AstraForge.hpp"
 
 int main() {
     af::EngineConfig cfg;
-    cfg.version      = "${ver}";                 // Выбор ядра: "2.1.0" или "3.0.0"
-    cfg.platform     = af::Platform::${engine.platformMode === 'mobile' ? 'Mobile' : 'DesktopPC'};
-    cfg.astraSRMode  = ${srMode};                       // AstraSR™ (аналог DLSS)
+    cfg.version      = "${ver}";
+    cfg.astraSRMode  = ${srMode};                       // AstraSR™ 2.0 (YCoCg + RCAS 2.0 DLSS)
     cfg.chronoFrames = ${fgMult};                       // ChronoFrame™ ${fgMult}x генерация кадров
-    cfg.textureTier  = af::TexTier::Tex_${texTier};     // Поддержка 1080p / 2K / 4K / 8K
+    cfg.textureTier  = af::TexTier::Tex_${texTier};     // 1080p..8K PBR + рельеф
 
     af::AstraEngine engine(cfg);
-    engine.loadMap(${mapIdx});                          // ${MAP_NAMES[mapIdx]} (72x72 м)
-    auto model = engine.loadModel("${modelName}"); // .OBJ, .FBX, .JSON + анимации
-    engine.audio().enableSpatialHRTF(true);      // Реалистичный 3D-звук EchoWave™
-    engine.fluxPhysics().step(1.0f / 60.0f);     // Кастомная лёгкая физика FluxPhys™
+    engine.loadMap(${mapIdx});                          // ${MAP_NAMES[mapIdx]}
+    auto hero = engine.loadModel("${modelName}");
+    hero.setMaterial("${matId}");                       // "mirror" или прозрачное "glass"
+    engine.textures().applyLibraryPreset("${texId}");   // Библиотека AstraTex™
+    engine.vfx().setAmbientEffect("${vfxId}");          // Библиотека частиц AstraVFX™
+    engine.vfx().triggerExplosion("${expId}", {0,1,0}); // Реалистичный многослойный взрыв!
+    engine.fluxPhysics().step(1.0f / 60.0f);
     return 0;
 }`;
   }
@@ -646,12 +755,13 @@ int main() {
 
 int main(void) {
     af_engine_t* eng = af_engine_create("${ver}", AF_PLATFORM_${engine.platformMode === 'mobile' ? 'MOBILE' : 'PC'});
-    af_set_astrasr_dlss(eng, ${srMode});                 /* Аналог DLSS */
-    af_set_chrono_framegen(eng, ${fgMult});              /* Генерация кадров ${fgMult}x */
-    af_texture_set_tier(eng, "${texTier}");              /* 1080P .. 8K */
-    af_model_load(eng, "${modelName}");          /* OBJ / FBX / JSON + Anim */
-    af_audio_init_3d(eng, 44100, 1);             /* Реалистичный 3D звук */
-    af_flux_physics_step(eng, 0.0166f);          /* Лёгкая физика FluxPhys™ */
+    af_set_astrasr_dlss_v2(eng, ${srMode}, 1);            /* Astra DLSS 2.0 + HDR Bloom */
+    af_set_chrono_framegen(eng, ${fgMult});               /* Генерация кадров ${fgMult}x */
+    af_material_set_optical(eng, "${matId}");             /* mirror / see-through glass */
+    af_texlib_apply(eng, "${texId}", "${texTier}");       /* Библиотека AstraTex™ 1080P..8K */
+    af_vfx_set_ambient(eng, "${vfxId}");                  /* Библиотека эффектов AstraVFX™ */
+    af_vfx_trigger_explosion(eng, "${expId}", 0, 1, 0);   /* Вспышка + шар + волна + искры + дым */
+    af_flux_physics_step(eng, 0.0166f);
     af_engine_destroy(eng);
     return 0;
 }`;
@@ -661,52 +771,53 @@ int main(void) {
 using AstraForge;
 
 var engine = new AstraEngine(version: "${ver}", platform: PlatformMode.${engine.platformMode === 'mobile' ? 'Mobile' : 'DesktopPC'});
-engine.AstraSR.QualityMode = ${srMode};                  // Аналог DLSS
+engine.AstraSR2.QualityMode = ${srMode};                 // Astra DLSS 2.0 (YCoCg + Sobel RCAS)
 engine.ChronoFrame.Multiplier = ${fgMult};               // Генерация кадров ${fgMult}x
-engine.Textures.SetResolution("${texTier}");             // Текстуры 1080p–8K
-engine.LoadMap(${mapIdx});                              // ${MAP_NAMES[mapIdx]}
-var hero = engine.LoadModel("${modelName}");     // Поддержка .OBJ, .FBX, .JSON
-hero.Animation.Play(mode: ${engine.animController.mode}, speed: ${engine.animController.speed.toFixed(1)}f);
-engine.FluxPhysics.Step(1f / 60f);               // Многопараметрическая FluxPhys™`;
+engine.TextureLibrary.Apply("${texId}", "${texTier}");   // Встроенная библиотека AstraTex™
+var hero = engine.LoadModel("${modelName}");
+hero.SetOpticalMaterial("${matId}");                     // Честное зеркало или прозрачное стекло
+engine.EffectsLibrary.SetAmbient("${vfxId}");            // Атмосферные 3D-эффекты и блики
+engine.EffectsLibrary.TriggerExplosion("${expId}");      // Реалистичный взрыв + ударная волна!
+engine.FluxPhysics.Step(1f / 60f);`;
   }
   if (lang === 'python') {
     return `# AstraForge 3D Engine — Python 3 SDK (engine/python/astraforge/core.py)
 from astraforge import AstraEngine
 
 eng = AstraEngine(version="${ver}", platform="${engine.platformMode}")
-eng.enable_astrasr(mode=${srMode})                       # Аналог DLSS
-eng.enable_chronoframe(multiplier=${fgMult})             # Генерация кадров ${fgMult}x
-eng.set_texture_resolution("${texTier}")                 # 1080P / 2K / 4K / 8K
-eng.load_map(${mapIdx})                                  # ${MAP_NAMES[mapIdx]}
-mesh = eng.load_model("${modelName}")            # .obj / .fbx / .json + анимации
-eng.flux_physics.step(dt=1/60)                   # Лёгкая реалистичная физика FluxPhys™
-eng.audio.render_3d_impact_wav("impact_3d.wav", joules=12.5)`;
+eng.enable_astrasr_v2(mode=${srMode}, hdr_bloom=True, lens_flare=True)
+eng.enable_chronoframe(multiplier=${fgMult})
+eng.texture_library.apply("${texId}", resolution="${texTier}")
+hero = eng.load_model("${modelName}", material="${matId}") # mirror / see-through glass
+eng.effects_library.set_ambient("${vfxId}")
+eng.effects_library.trigger_explosion("${expId}", origin=(0.0, 1.1, 0.0))
+eng.flux_physics.step(dt=1/60)`;
   }
   if (lang === 'html') {
-    return `<!-- AstraForge 3D Engine — HTML5 / WebGL2 Unified SDK -->
+    return `<!-- AstraForge 3D Engine — HTML5 / WebGL2 HDR Unified SDK -->
 <canvas id="viewport" style="width:100vw;height:100vh"></canvas>
 <script type="module">
   import { AstraForgeEngine } from './engine/web/index.js';
   const engine = new AstraForgeEngine(document.getElementById('viewport'));
-  engine.setEngineVersion('${ver}');             // '2.1.0' или '3.0.0'
-  engine.setPlatformMode('${engine.platformMode}');
-  engine.astraSR.setMode(${srMode});                     // Аналог DLSS
-  engine.chronoFrame.setMode(${engine.chronoFrame.mode});                 // Генерация кадров
-  engine.textureManager.setResolutionTier('${engine.textureManager.currentTierId}'); // 1080p..8k
-  engine.loadMap(${mapIdx});
+  engine.astraSR.setMode(${srMode});                     // Astra DLSS 2.0
+  engine.setHeroMaterial(${engine.heroMatIndex});        // ${matId} (зеркало / прозр. стекло)
+  engine.textureManager.setResolutionTier('${engine.textureManager.currentTierId}');
+  engine.textureManager.setTexturePreset(${engine.textureManager.currentPresetId}); // AstraTex™
+  engine.effectsLibrary.setAmbientPreset(${engine.effectsLibrary.ambientPresetIndex});
+  engine.triggerRealisticExplosion('${expId}');          // Многослойный 3D-взрыв + блики!
 </script>`;
   }
   return `// AstraForge 3D Engine — Java SDK (Android OpenGL ES 3.0 & Desktop)
 import com.astraforge.engine.core.AstraEngine;
-import com.astraforge.engine.sandbox.AstraTestSandboxView;
 
 AstraEngine engine = new AstraEngine();
-engine.setEngineVersion("${ver}");               // Выбор версии 2.1.0 или 3.0.0
-engine.astraSRTech.setMode(${srMode});                   // AstraSR™ (аналог DLSS)
-engine.chronoFrameTech.setMultiplier(${fgMult});         // Генерация кадров ${fgMult}x
-engine.textureManager.setResolutionTier("${texTier}");   // Текстуры 1080p..8K
-engine.loadMap(${mapIdx});                               // ${MAP_NAMES[mapIdx]}
-engine.audioEngine.setSpatialAudioEnabled(true); // Реалистичный 3D-звук EchoWave™`;
+engine.setEngineVersion("${ver}");
+engine.astraSRTech.setMode(${srMode});                   // Astra DLSS 2.0 (YCoCg + RCAS 2.0)
+engine.setHeroMaterial(${engine.heroMatIndex});          // Зеркало или прозрачное стекло
+engine.textureManager.setResolutionTier("${texTier}");
+engine.textureManager.setTexturePreset(${engine.textureManager.currentPresetId}); // AstraTex™
+engine.effectsLibrary.setAmbientPreset(${engine.effectsLibrary.ambientPresetIndex});
+engine.triggerRealisticExplosion(${selectedExplosionIndex}); // Реалистичный взрыв + 3D-звук!`;
 }
 
 function refreshSdkCode() {
@@ -773,7 +884,9 @@ function loop(now) {
     const srCfg = engine.astraSR.getActiveConfig(engine.engineVersion);
     document.getElementById('srBadge').textContent =
       engine.engineVersion === '3.0.0'
-        ? `AstraSR: ${Math.round(srCfg.scale * 100)}% (-${Math.round(engine.hyperOpt.savedPixelPct)}% GPU)`
+        ? (srCfg.id === 1
+            ? `Astra DLAA 2.0 (100% HDR)`
+            : `Astra DLSS 2.0: ${Math.round(srCfg.scale * 100)}% (-${Math.round(engine.hyperOpt.savedPixelPct)}% GPU)`)
         : `HyperOpt v2.1: -${Math.round(engine.hyperOpt.savedPixelPct)}% GPU`;
 
     document.getElementById('physBadge').textContent =
@@ -781,14 +894,14 @@ function loop(now) {
 
     document.getElementById('texBadge').textContent =
       engine.engineVersion === '3.0.0'
-        ? `Текстуры: ${engine.textureManager.currentTierId.toUpperCase()}`
+        ? `AstraTex: ${engine.textureManager.currentTierId.toUpperCase()} | VFX: ${engine.effectsLibrary.activeParticleCount}`
         : `Ядро: v2.1.0`;
 
     document.getElementById('HierarchyReadout').textContent =
-      `Ядро: v${engine.engineVersion} | Платформа: ${engine.platformMode.toUpperCase()} | Карта: ${MAP_NAMES[engine.worldMap.currentMap]}\n` +
-      `Физ. движок: ${engine.physics.fluxPhysEnabled ? 'FluxPhys™ (Cd+Magnus+Gyro+Stiction)' : 'Classic v2.1'} (${p.physicsMs.toFixed(2)} мс)\n` +
-      `Аэро-сопр.: ${engine.physics.lastAeroDragForceN.toFixed(2)} Н | Магнус: ${engine.physics.lastMagnusForceN.toFixed(2)} Н | Удар: ${engine.physics.lastImpactJoules.toFixed(1)} Дж\n` +
-      `Тел: ${engine.getDynamicSpawnCount() + 1} | Трафик: ${engine.trafficManager.actors.length} | Отсечено Frustum: ${engine.hyperOpt.culledObjects}\n` +
+      `Ядро: v${engine.engineVersion} (${engine.renderer.hdrSupported ? 'HDR RGBA16F' : 'RGBA8'}) | Карта: ${MAP_NAMES[engine.worldMap.currentMap]}\n` +
+      `Материал: ${MATERIAL_PRESETS[engine.heroMatIndex]?.name} | Прозрачность: ${(engine.hero.material.transmission ?? 0).toFixed(2)}\n` +
+      `Физ. движок: ${engine.physics.fluxPhysEnabled ? 'FluxPhys™' : 'Classic v2.1'} (${p.physicsMs.toFixed(2)} мс) | Удар: ${engine.physics.lastImpactJoules.toFixed(1)} Дж\n` +
+      `Тел: ${engine.getDynamicSpawnCount() + 1} | Частиц VFX: ${engine.effectsLibrary.activeParticleCount} | Трафик: ${engine.trafficManager.actors.length}\n` +
       `FBO: ${p.renderW}×${p.renderH} → ${canvas.width}×${canvas.height} | Draw Calls: ${p.drawCalls} | Треуг.: ${p.triangles.toLocaleString('ru-RU')}`;
   }
 

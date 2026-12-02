@@ -1,12 +1,15 @@
 /**
- * AstraForge 3D Unified Engine — Built-in Embeddable Sandbox (v2.1.0 ⇄ v3.0.0)
- * Mounts the Unified Engine into any DOM container with 1 line of code:
- *   import { mountAstraSandbox } from './engine/web/sandbox/builtInSandbox.js';
- *   mountAstraSandbox(document.body);
+ * AstraForge 3D Unified Engine — Built-in Embeddable Sandbox (v2.1.0 ⇄ v3.0.0+)
+ * Mounts the Unified Engine into any DOM element or selector with 1 line of code:
+ *   import { mountAstraSandbox } from './engine/web/index.js';
+ *   mountAstraSandbox('#viewport');
  */
 import { AstraForgeEngine, MAP_NAMES, NEUTRAL_WATER_MASS_KG } from '../index.js';
 
-export function mountAstraSandbox(container) {
+export function mountAstraSandbox(containerOrSelector) {
+  const container = typeof containerOrSelector === 'string'
+    ? document.querySelector(containerOrSelector)
+    : containerOrSelector;
   container.style.position = 'relative';
   const canvas = document.createElement('canvas');
   canvas.style.cssText = 'width:100%;height:100%;display:block;touch-action:none;';
@@ -25,15 +28,21 @@ export function mountAstraSandbox(container) {
     return b;
   };
 
+  let expIdx = 0;
   mkBtn('Ядро: v3.0.0', (b) => {
     const next = engine.engineVersion === '3.0.0' ? '2.1.0' : '3.0.0';
     engine.setEngineVersion(next);
     b.textContent = `Ядро: v${next}`;
   });
   mkBtn('🎯 В центр', () => engine.resetHeroToCenter());
+  mkBtn('🪞 Зеркало', () => engine.setHeroMaterial(0));
+  mkBtn('💎 Стекло (Прозр.)', () => engine.setHeroMaterial(1));
+  mkBtn('💥 Взрыв!', () => {
+    engine.triggerRealisticExplosion(expIdx % 4);
+    expIdx++;
+  });
   MAP_NAMES.forEach((m, idx) => mkBtn(m, () => engine.loadMap(idx)));
-  mkBtn('🤖 FBX/JSON Модель', () => engine.loadSampleModel('json_astrabot', 'AstraBot'));
-  mkBtn('8K Текстура', () => { engine.textureManager.setResolutionTier('8k'); engine.textureManager.setTexturePreset(1); });
+  mkBtn('🌋 8K Лава', () => { engine.textureManager.setResolutionTier('8k'); engine.textureManager.setTexturePreset(6); });
   mkBtn('Вода 3D', () => { engine.setGravity(true); engine.physics.buoyancyEnabled = !engine.physics.buoyancyEnabled; });
   mkBtn('+10 тел FluxPhys™', () => engine.spawnDynamicBodies(10));
   container.appendChild(bar);

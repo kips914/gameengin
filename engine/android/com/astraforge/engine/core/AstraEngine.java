@@ -2,6 +2,7 @@ package com.astraforge.engine.core;
 
 import com.astraforge.engine.audio.SpatialAudioEngine;
 import com.astraforge.engine.graphics.AstraRenderer;
+import com.astraforge.engine.graphics.EffectsLibrary;
 import com.astraforge.engine.graphics.HighResTextureManager;
 import com.astraforge.engine.graphics.Material;
 import com.astraforge.engine.graphics.Mesh;
@@ -56,6 +57,7 @@ public final class AstraEngine {
     public final BackgroundTrafficManager trafficManager = new BackgroundTrafficManager();
     public final AstraRenderer renderer = new AstraRenderer();
     public final HighResTextureManager textureManager = new HighResTextureManager();
+    public final EffectsLibrary effectsLibrary = new EffectsLibrary();
     public final SpatialAudioEngine audioEngine = new SpatialAudioEngine();
     public final ModelAssetLoader.AnimationController animController = new ModelAssetLoader.AnimationController();
     public final CustomTechRegistry techRegistry = new CustomTechRegistry();
@@ -243,6 +245,10 @@ public final class AstraEngine {
         }
     }
 
+    public void setHeroMaterial(int presetIndex) {
+        setHeroMaterial(Material.createByPresetIndex(presetIndex));
+    }
+
     public void setHeroMaterial(Material mat) {
         if (heroEntity == null || mat == null) return;
         heroEntity.material = mat;
@@ -315,13 +321,8 @@ public final class AstraEngine {
             spawnCounter++;
             currentDyn++;
             int shape = spawnCounter % 6;
-            Material m;
-            int mPick = spawnCounter % 5;
-            if (mPick == 0) m = Material.createMirror();
-            else if (mPick == 1) m = Material.createGold();
-            else if (mPick == 2) m = Material.createRubyChrome();
-            else if (mPick == 3) m = Material.createCeramic();
-            else m = Material.createCyberNeon();
+            int mPick = spawnCounter % 10;
+            Material m = Material.createByPresetIndex(mPick);
 
             Entity dyn = new Entity(scene.allocateId(), "DynBody" + spawnCounter, shape, m);
             dyn.isDynamicSpawn = true;
@@ -356,6 +357,30 @@ public final class AstraEngine {
             if (scene.entities.get(i).isDynamicSpawn) c++;
         }
         return c;
+    }
+
+    public void triggerRealisticExplosion(int explosionType) {
+        int clampedType = Math.max(0, Math.min(3, explosionType));
+        effectsLibrary.selectedExplosionType = clampedType;
+        if (!physics.gravityEnabled) {
+            if (getDynamicSpawnCount() == 0) {
+                spawnPhysicsBodies(6);
+            } else {
+                setGravitySimulation(true);
+            }
+        }
+        float ox = (heroEntity != null) ? heroEntity.position.x * 0.35f : 0f;
+        float oy = Math.max(physics.floorY + 0.18f, (heroEntity != null ? heroEntity.position.y : 0f) - 0.35f);
+        float oz = (heroEntity != null) ? heroEntity.position.z * 0.35f : 0f;
+
+        effectsLibrary.triggerExplosion(ox, oy, oz, clampedType, 1.0f);
+        float force = (clampedType == EffectsLibrary.EXP_SUPERNOVA) ? 17.5f : 11.5f;
+        float rad = (clampedType == EffectsLibrary.EXP_SUPERNOVA) ? 14.0f : 9.0f;
+        physics.triggerExplosionImpulse(new Vec3(ox, oy - 0.35f, oz), force, rad);
+
+        if (isVersion3()) {
+            audioEngine.triggerExplosion3D(ox, oy, oz, clampedType, clampedType == EffectsLibrary.EXP_SUPERNOVA ? 1.35f : 1.0f);
+        }
     }
 
     public void clearSpawnedBodies() {
@@ -448,15 +473,17 @@ public final class AstraEngine {
             touchController.updateInertia(heroEntity, dt);
         }
 
-        camera.aspect = (float) renderer.surfaceWidth / Math.max(1.0f, (float) renderer.surfaceHeight);
-        camera.updateMatrices();
-        audioEngine.updateListener(camera.position, camera.yawRad);
-
         physics.step(dt, elapsedTimeSec);
         for (int i = 0; i < scene.entities.size(); i++) {
             scene.entities.get(i).syncFromPhysics();
         }
         trafficManager.update(dt, elapsedTimeSec);
+        effectsLibrary.update(dt, this);
+
+        camera.aspect = (float) renderer.surfaceWidth / Math.max(1.0f, (float) renderer.surfaceHeight);
+        camera.shakeOffset.set(effectsLibrary.shakeOffset);
+        camera.updateMatrices();
+        audioEngine.updateListener(camera.position, camera.yawRad);
 
         techRegistry.updateAll(this, dt);
         float techCpu = liteRayTech.getLastCpuTimeMs()

@@ -49,6 +49,10 @@ export class Vec3 {
     return this.x * this.x + this.y * this.y + this.z * this.z;
   }
 
+  lenSq() {
+    return this.x * this.x + this.y * this.y + this.z * this.z;
+  }
+
   length() {
     return Math.hypot(this.x, this.y, this.z);
   }

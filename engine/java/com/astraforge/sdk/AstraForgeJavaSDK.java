@@ -12,9 +12,14 @@ public final class AstraForgeJavaSDK {
     public static final String VERSION_2_1_0 = "2.1.0";
     public static final String VERSION_3_0_0 = "3.0.0";
 
-    private static final float[] SR_SCALES = { 1.00f, 0.85f, 0.72f, 0.62f, 0.50f, 0.38f };
+    private static final float[] SR_SCALES = { 1.00f, 1.00f, 0.67f, 0.58f, 0.50f, 0.38f };
     private static final int[] TEX_W = { 1920, 2560, 3840, 7680 };
     private static final int[] TEX_H = { 1080, 1440, 2160, 4320 };
+
+    public static final int OPTICAL_MIRROR_CHROME = 0;
+    public static final int OPTICAL_CRYSTAL_GLASS = 1;
+    public static final int OPTICAL_DIAMOND_PRISM = 2;
+    public static final int OPTICAL_EMERALD_GLASS = 3;
 
     public static final class Body {
         public final String name;
@@ -37,8 +42,32 @@ public final class AstraForgeJavaSDK {
     private int chronoMult = 2;
     private int texTier = 3; // 8K
     private boolean fluxPhys = true;
+    public int heroOpticalPreset = OPTICAL_MIRROR_CHROME;
+    public float explosionFlashHdr = 0f;
     public float lastAeroDragN = 0f;
     public final List<Body> bodies = new ArrayList<Body>();
+
+    public int triggerRealisticExplosion(float ox, float oy, float oz, int explosionType) {
+        float force = (explosionType == 3) ? 17.5f : 11.5f;
+        float radius = (explosionType == 3) ? 14.0f : 9.0f;
+        this.explosionFlashHdr = (explosionType == 3) ? 8.2f : 5.4f;
+        int pushed = 0;
+        for (int i = 0; i < bodies.size(); i++) {
+            Body b = bodies.get(i);
+            float dx = b.x - ox, dy = b.y - oy, dz = b.z - oz;
+            float dist = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (dist < radius) {
+                float falloff = 1.0f - dist / radius;
+                float invD = 1.0f / Math.max(0.15f, dist);
+                float j = (force * falloff) / b.massKg;
+                b.vx += dx * invD * j;
+                b.vy += (dy * invD + 0.65f) * j;
+                b.vz += dz * invD * j;
+                pushed++;
+            }
+        }
+        return pushed;
+    }
 
     public void setEngineVersion(String v) {
         this.version = VERSION_2_1_0.equals(v) ? VERSION_2_1_0 : VERSION_3_0_0;

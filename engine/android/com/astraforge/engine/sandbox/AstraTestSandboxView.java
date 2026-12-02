@@ -18,12 +18,14 @@ import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import com.astraforge.engine.core.AstraEngine;
+import com.astraforge.engine.graphics.EffectsLibrary;
 import com.astraforge.engine.graphics.HighResTextureManager;
 import com.astraforge.engine.graphics.Material;
 import com.astraforge.engine.graphics.Mesh;
 import com.astraforge.engine.graphics.MeshFactory;
 import com.astraforge.engine.math.Vec3;
 import com.astraforge.engine.physics.RigidBody;
+import com.astraforge.engine.tech.AstraSRTech;
 import com.astraforge.engine.tools.ModelAssetLoader;
 import com.astraforge.engine.tools.TouchOrbitController;
 import com.astraforge.engine.world.WorldMapManager;
@@ -65,6 +67,8 @@ public final class AstraTestSandboxView extends FrameLayout {
     private final List<Button> materialButtons = new ArrayList<Button>();
     private final List<Button> texStyleButtons = new ArrayList<Button>();
     private final List<Button> texResButtons = new ArrayList<Button>();
+    private final List<Button> expButtons = new ArrayList<Button>();
+    private final List<Button> vfxAmbientButtons = new ArrayList<Button>();
     private final List<Button> mapButtons = new ArrayList<Button>();
     private final List<Button> trafficButtons = new ArrayList<Button>();
     private final List<Button> presetButtons = new ArrayList<Button>();
@@ -73,6 +77,7 @@ public final class AstraTestSandboxView extends FrameLayout {
     private final List<Button> weightPresetButtons = new ArrayList<Button>();
 
     private SeekBar roughnessSeek;
+    private SeekBar transmissionSeek;
     private SeekBar metallicSeek;
     private SeekBar weightSeek;
     private TextView weightLabel;
@@ -99,6 +104,11 @@ public final class AstraTestSandboxView extends FrameLayout {
     private boolean windState = false;
     private boolean fluxState = true;
     private boolean audioState = true;
+    private int selectedExpType = 0;
+    private boolean bloomState = true;
+    private boolean flareState = true;
+    private boolean dispersionState = true;
+    private boolean camShakeState = true;
 
     private boolean liteRayState = true;
     private boolean hyperOptState = true;
@@ -262,6 +272,27 @@ public final class AstraTestSandboxView extends FrameLayout {
         });
         bar.addView(versionToggleBtn, verLp);
 
+        Button topBlastBtn = makeCompactButton("💥 Взрыв!", true);
+        topBlastBtn.setBackground(makeRoundedBg(Color.rgb(220, 38, 38), Color.rgb(251, 146, 60), dp(10)));
+        LinearLayout.LayoutParams blastTopLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, dp(31)
+        );
+        blastTopLp.rightMargin = dp(4);
+        topBlastBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (!gravityState) {
+                    gravityState = true;
+                    if (gravBtn != null) styleToggle(gravBtn, true, "Гравитация: ВКЛ", "Гравитация: ВЫКЛ");
+                }
+                glView.queueEvent(new Runnable() {
+                    public void run() {
+                        glView.engine.triggerRealisticExplosion(selectedExpType);
+                    }
+                });
+            }
+        });
+        bar.addView(topBlastBtn, blastTopLp);
+
         Button topCenterBtn = makeCompactButton("В центр", true);
         LinearLayout.LayoutParams centerLp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, dp(31)
@@ -297,7 +328,7 @@ public final class AstraTestSandboxView extends FrameLayout {
         dock.setBackground(makeRoundedBg(Color.argb(228, 13, 19, 34), Color.argb(120, 71, 85, 105), dp(18)));
 
         TextView hint = new TextView(ctx);
-        hint.setText("Единое приложение (v2.1.0 ⇄ v3.0.0) • 1 палец: вращать • 2 пальца: зум • 2x тап: удар + 3D звук");
+        hint.setText("Astra DLSS 2.0 • Зеркало и Прозр. Стекло • 2x тап / 💥: Реалистичный Взрыв + Блики!");
         hint.setTextColor(Color.rgb(148, 163, 184));
         hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.6f);
         hint.setGravity(Gravity.CENTER);
@@ -306,13 +337,13 @@ public final class AstraTestSandboxView extends FrameLayout {
 
         LinearLayout tabRow = new LinearLayout(ctx);
         tabRow.setOrientation(LinearLayout.HORIZONTAL);
-        String[] titles = new String[] { "Объект/3D", "Матер/8K", "Карта", "Физика", "DLSS/Звук" };
+        String[] titles = new String[] { "3D Модели", "Стекло/8K", "💥 VFX", "Карта", "Физика", "DLSS 2" };
         for (int i = 0; i < titles.length; i++) {
             final int tabIdx = i;
             Button tb = makeCompactButton(titles[i], i == 0);
-            tb.setPadding(dp(3), dp(2), dp(3), dp(2));
+            tb.setPadding(dp(2), dp(2), dp(2), dp(2));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(34), 1.0f);
-            if (i > 0) lp.leftMargin = dp(4);
+            if (i > 0) lp.leftMargin = dp(3);
             tb.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     selectTab(tabIdx);
@@ -333,6 +364,7 @@ public final class AstraTestSandboxView extends FrameLayout {
         FrameLayout panelHost = new FrameLayout(ctx);
         tabPanels.add(buildObjectTab(ctx));
         tabPanels.add(buildMaterialTab(ctx));
+        tabPanels.add(buildVfxTab(ctx));
         tabPanels.add(buildMapTab(ctx));
         tabPanels.add(buildPhysicsTab(ctx));
         tabPanels.add(buildGraphicsTab(ctx));
@@ -542,9 +574,7 @@ public final class AstraTestSandboxView extends FrameLayout {
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
 
-        final String[] matNames = new String[] {
-            "Зеркало", "Золото (Шлиф.)", "Стекло", "Рубин", "Мрамор", "Керамика (Мат)", "Карбон-Неон", "Голограмма"
-        };
+        final String[] matNames = Material.PRESET_LABELS;
 
         for (int i = 0; i < matNames.length; i++) {
             final int idx = i;
@@ -558,6 +588,7 @@ public final class AstraTestSandboxView extends FrameLayout {
                     highlightGroupButton(materialButtons, idx);
                     final Material chosen = createPresetMaterialByIndex(idx);
                     if (roughnessSeek != null) roughnessSeek.setProgress(Math.round(chosen.roughness * 100f));
+                    if (transmissionSeek != null) transmissionSeek.setProgress(Math.round(chosen.transmission * 100f));
                     if (metallicSeek != null) metallicSeek.setProgress(Math.round(chosen.metallic * 100f));
                     glView.queueEvent(new Runnable() {
                         public void run() {
@@ -572,18 +603,16 @@ public final class AstraTestSandboxView extends FrameLayout {
         hsv.addView(row);
         col.addView(hsv);
 
-        // v3.0 1080p -> 8K High-Resolution GPU Textures
+        // v3.0 AstraTex™ 12-Surface 1080p -> 8K High-Resolution GPU Texture Library
         LinearLayout v3TexBox = new LinearLayout(ctx);
         v3TexBox.setOrientation(LinearLayout.VERTICAL);
-        v3TexBox.addView(makeSectionLabel("v3.0 — Текстуры высокого разрешения (от 1080p до 8K):"));
+        v3TexBox.addView(makeSectionLabel("Библиотека текстур AstraTex™ (12 поверхностей от 1080p до 8K):"));
 
         HorizontalScrollView tshsv = new HorizontalScrollView(ctx);
         tshsv.setHorizontalScrollBarEnabled(false);
         LinearLayout tsrow = new LinearLayout(ctx);
         tsrow.setOrientation(LinearLayout.HORIZONTAL);
-        final String[] styleLabels = new String[] {
-            "Без текстуры", "Карбон 8K", "Титан Sci-Fi", "Гранит Микрорельеф", "Калибр. Сетка 8K"
-        };
+        final String[] styleLabels = HighResTextureManager.STYLE_LABELS;
         for (int i = 0; i < styleLabels.length; i++) {
             final int sIdx = i;
             Button sb = makeCompactButton(styleLabels[i], i == 0);
@@ -658,6 +687,30 @@ public final class AstraTestSandboxView extends FrameLayout {
         });
         col.addView(roughnessSeek);
 
+        col.addView(makeSectionLabel("Прозрачность стекла (Transmission — просвечивание фона):"));
+        transmissionSeek = new SeekBar(ctx);
+        transmissionSeek.setMax(100);
+        transmissionSeek.setProgress(0);
+        transmissionSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar seekBar, final int progress, boolean fromUser) {
+                if (!fromUser) return;
+                glView.queueEvent(new Runnable() {
+                    public void run() {
+                        if (glView.engine.heroEntity != null) {
+                            float tr = progress / 100.0f;
+                            glView.engine.heroEntity.material.transmission = tr;
+                            if (tr > 0.05f && glView.engine.heroEntity.material.ior < 1.1f) {
+                                glView.engine.heroEntity.material.ior = 1.52f;
+                            }
+                        }
+                    }
+                });
+            }
+            public void onStartTrackingTouch(SeekBar seekBar) {}
+            public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+        col.addView(transmissionSeek);
+
         col.addView(makeSectionLabel("Металличность (Metallic):"));
         metallicSeek = new SeekBar(ctx);
         metallicSeek.setMax(100);
@@ -677,6 +730,164 @@ public final class AstraTestSandboxView extends FrameLayout {
             public void onStopTrackingTouch(SeekBar seekBar) {}
         });
         col.addView(metallicSeek);
+
+        return col;
+    }
+
+    private View buildVfxTab(Context ctx) {
+        LinearLayout col = new LinearLayout(ctx);
+        col.setOrientation(LinearLayout.VERTICAL);
+
+        Button launchBlastBtn = makeCompactButton("💥 ЗАПУСТИТЬ РЕАЛИСТИЧНЫЙ ВЗРЫВ! (Шар + Волна + Искры + Дым)", true);
+        launchBlastBtn.setBackground(makeRoundedBg(Color.rgb(220, 38, 38), Color.rgb(251, 146, 60), dp(12)));
+        LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(38)
+        );
+        lLp.bottomMargin = dp(5);
+        launchBlastBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (!gravityState) {
+                    gravityState = true;
+                    if (gravBtn != null) styleToggle(gravBtn, true, "Гравитация: ВКЛ", "Гравитация: ВЫКЛ");
+                }
+                glView.queueEvent(new Runnable() {
+                    public void run() {
+                        glView.engine.triggerRealisticExplosion(selectedExpType);
+                    }
+                });
+            }
+        });
+        col.addView(launchBlastBtn, lLp);
+
+        col.addView(makeSectionLabel("Тип взрыва AstraVFX™ (4 многослойных пресета):"));
+        HorizontalScrollView ehsv = new HorizontalScrollView(ctx);
+        ehsv.setHorizontalScrollBarEnabled(false);
+        LinearLayout erow = new LinearLayout(ctx);
+        erow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < EffectsLibrary.EXPLOSION_LABELS.length; i++) {
+            final int eIdx = i;
+            Button eb = makeCompactButton(EffectsLibrary.EXPLOSION_LABELS[i], i == 0);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(34)
+            );
+            lp.rightMargin = dp(6);
+            eb.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    selectedExpType = eIdx;
+                    highlightGroupButton(expButtons, eIdx);
+                    if (!gravityState) {
+                        gravityState = true;
+                        if (gravBtn != null) styleToggle(gravBtn, true, "Гравитация: ВКЛ", "Гравитация: ВЫКЛ");
+                    }
+                    glView.queueEvent(new Runnable() {
+                        public void run() {
+                            glView.engine.triggerRealisticExplosion(eIdx);
+                        }
+                    });
+                }
+            });
+            expButtons.add(eb);
+            erow.addView(eb, lp);
+        }
+        ehsv.addView(erow);
+        col.addView(ehsv);
+
+        col.addView(makeSectionLabel("Библиотека атмосферных 3D-эффектов AstraVFX™:"));
+        HorizontalScrollView ahsv = new HorizontalScrollView(ctx);
+        ahsv.setHorizontalScrollBarEnabled(false);
+        LinearLayout arow = new LinearLayout(ctx);
+        arow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < EffectsLibrary.AMBIENT_LABELS.length; i++) {
+            final int aIdx = i;
+            Button ab = makeCompactButton(EffectsLibrary.AMBIENT_LABELS[i], i == 0);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(34)
+            );
+            lp.rightMargin = dp(6);
+            ab.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    highlightGroupButton(vfxAmbientButtons, aIdx);
+                    glView.queueEvent(new Runnable() {
+                        public void run() {
+                            glView.engine.effectsLibrary.setAmbientPreset(aIdx);
+                        }
+                    });
+                }
+            });
+            vfxAmbientButtons.add(ab);
+            arow.addView(ab, lp);
+        }
+        ahsv.addView(arow);
+        col.addView(ahsv);
+
+        col.addView(makeSectionLabel("Оптические блики, HDR Bloom и спецэффекты камеры:"));
+        HorizontalScrollView ohsv = new HorizontalScrollView(ctx);
+        ohsv.setHorizontalScrollBarEnabled(false);
+        LinearLayout orow = new LinearLayout(ctx);
+        orow.setOrientation(LinearLayout.HORIZONTAL);
+
+        final Button bloomBtn = makeCompactButton("HDR Bloom: ВКЛ", true);
+        bloomBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                bloomState = !bloomState;
+                styleToggle(bloomBtn, bloomState, "HDR Bloom: ВКЛ", "HDR Bloom: ВЫКЛ");
+                glView.queueEvent(new Runnable() {
+                    public void run() {
+                        glView.engine.effectsLibrary.bloomEnabled = bloomState;
+                    }
+                });
+            }
+        });
+
+        final Button flareBtn = makeCompactButton("Блики Солнца: ВКЛ", true);
+        flareBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                flareState = !flareState;
+                styleToggle(flareBtn, flareState, "Блики Солнца: ВКЛ", "Блики Солнца: ВЫКЛ");
+                glView.queueEvent(new Runnable() {
+                    public void run() {
+                        glView.engine.effectsLibrary.lensFlareEnabled = flareState;
+                    }
+                });
+            }
+        });
+
+        final Button dispBtn = makeCompactButton("Призма Стекла: ВКЛ", true);
+        dispBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                dispersionState = !dispersionState;
+                styleToggle(dispBtn, dispersionState, "Призма Стекла: ВКЛ", "Призма Стекла: ВЫКЛ");
+                glView.queueEvent(new Runnable() {
+                    public void run() {
+                        glView.engine.effectsLibrary.chromaticDispersion = dispersionState;
+                    }
+                });
+            }
+        });
+
+        final Button shakeBtn = makeCompactButton("Тряска: ВКЛ", true);
+        shakeBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                camShakeState = !camShakeState;
+                styleToggle(shakeBtn, camShakeState, "Тряска: ВКЛ", "Тряска: ВЫКЛ");
+                glView.queueEvent(new Runnable() {
+                    public void run() {
+                        glView.engine.effectsLibrary.cameraShakeEnabled = camShakeState;
+                    }
+                });
+            }
+        });
+
+        Button[] optBtns = new Button[] { bloomBtn, flareBtn, dispBtn, shakeBtn };
+        for (int i = 0; i < optBtns.length; i++) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(33)
+            );
+            lp.rightMargin = dp(6);
+            orow.addView(optBtns[i], lp);
+        }
+        ohsv.addView(orow);
+        col.addView(ohsv);
 
         return col;
     }
@@ -948,13 +1159,16 @@ public final class AstraTestSandboxView extends FrameLayout {
             }
         });
 
-        Button blastBtn = makeCompactButton("Взрыв!", false);
+        Button blastBtn = makeCompactButton("💥 Взрыв!", true);
         blastBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
+                if (!gravityState) {
+                    gravityState = true;
+                    if (gravBtn != null) styleToggle(gravBtn, true, "Гравитация: ВКЛ", "Гравитация: ВЫКЛ");
+                }
                 glView.queueEvent(new Runnable() {
                     public void run() {
-                        glView.engine.physics.triggerExplosionImpulse(new Vec3(0f, -0.8f, 0f), 9.2f, 6.8f);
-                        glView.engine.audioEngine.triggerImpact3D(0f, 0f, 0f, 24.0f, 0, false);
+                        glView.engine.triggerRealisticExplosion(selectedExpType);
                     }
                 });
             }
@@ -1026,14 +1240,12 @@ public final class AstraTestSandboxView extends FrameLayout {
         LinearLayout v3DlssBox = new LinearLayout(ctx);
         v3DlssBox.setOrientation(LinearLayout.VERTICAL);
 
-        v3DlssBox.addView(makeSectionLabel("v3.0 — AstraSR™ (Аналог DLSS: Супер-разрешение + TAAU):"));
+        v3DlssBox.addView(makeSectionLabel("AstraSR™ 2.0 — Улучшенный Astra DLSS 2.0 (YCoCg + RCAS 2.0):"));
         HorizontalScrollView srhsv = new HorizontalScrollView(ctx);
         srhsv.setHorizontalScrollBarEnabled(false);
         LinearLayout srrow = new LinearLayout(ctx);
         srrow.setOrientation(LinearLayout.HORIZONTAL);
-        final String[] srLabels = new String[] {
-            "Off (100%)", "UltraQ (85%)", "Quality (72%)", "Balanced (62%)", "Perf (50%)", "UltraP (38%)"
-        };
+        final String[] srLabels = AstraSRTech.MODE_NAMES;
         for (int i = 0; i < srLabels.length; i++) {
             final int srIdx = i;
             Button sb = makeCompactButton(srLabels[i], i == 2);
@@ -1322,16 +1534,7 @@ public final class AstraTestSandboxView extends FrameLayout {
     }
 
     private Material createPresetMaterialByIndex(int idx) {
-        switch (idx) {
-            case 0: return Material.createMirror();
-            case 1: return Material.createGold();
-            case 2: return Material.createCrystalGlass();
-            case 3: return Material.createRubyChrome();
-            case 4: return Material.createMarble();
-            case 5: return Material.createCeramic();
-            case 6: return Material.createCyberNeon();
-            default: return Material.createHologram();
-        }
+        return Material.createByPresetIndex(idx);
     }
 
     private void updateTelemetryHud() {

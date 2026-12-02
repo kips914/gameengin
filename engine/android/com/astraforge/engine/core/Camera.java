@@ -18,6 +18,7 @@ public final class Camera {
 
     public final Vec3 target = new Vec3(0f, -0.05f, 0f);
     public final Vec3 position = new Vec3(0f, 1.2f, 3.85f);
+    public final Vec3 shakeOffset = new Vec3(0f, 0f, 0f);
     public final Vec3 up = new Vec3(0f, 1f, 0f);
 
     public final Mat4 viewMatrix = new Mat4();
@@ -31,9 +32,9 @@ public final class Camera {
 
         float cosP = (float) Math.cos(pitchRad);
         position.set(
-            target.x + (float) Math.sin(yawRad) * cosP * distance,
-            target.y + (float) Math.sin(pitchRad) * distance,
-            target.z + (float) Math.cos(yawRad) * cosP * distance
+            target.x + (float) Math.sin(yawRad) * cosP * distance + shakeOffset.x,
+            target.y + (float) Math.sin(pitchRad) * distance + shakeOffset.y,
+            target.z + (float) Math.cos(yawRad) * cosP * distance + shakeOffset.z
         );
 
         viewMatrix.lookAt(position, target, up);

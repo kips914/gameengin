@@ -31,12 +31,20 @@ typedef enum {
 
 typedef enum {
     AF_SR_OFF        = 0, /* 100% Native */
-    AF_SR_ULTRA_QUAL = 1, /* 85% */
-    AF_SR_QUALITY    = 2, /* 72% */
-    AF_SR_BALANCED   = 3, /* 62% */
-    AF_SR_PERF       = 4, /* 50% */
-    AF_SR_ULTRA_PERF = 5  /* 38% */
+    AF_SR_DLAA_2_0   = 1, /* 100% DLAA 2.0 (YCoCg + RCAS 2.0) */
+    AF_SR_ULTRA_QUAL = 1, /* Alias */
+    AF_SR_QUALITY    = 2, /* 67% Astra DLSS 2.0 Quality */
+    AF_SR_BALANCED   = 3, /* 58% Astra DLSS 2.0 Balanced */
+    AF_SR_PERF       = 4, /* 50% Astra DLSS 2.0 Performance */
+    AF_SR_ULTRA_PERF = 5  /* 38% Astra DLSS 2.0 UltraPerf */
 } AfAstraSRMode;
+
+typedef enum {
+    AF_OPTICAL_MIRROR_CHROME = 0,
+    AF_OPTICAL_CRYSTAL_GLASS = 1,
+    AF_OPTICAL_DIAMOND_PRISM = 2,
+    AF_OPTICAL_EMERALD_GLASS = 3
+} AfOpticalMaterial;
 
 typedef enum {
     AF_TEX_1080P = 0,
@@ -103,6 +111,8 @@ typedef struct {
 
     float last_impact_joules;
     float last_aero_drag_n;
+    float explosion_flash_hdr;
+    AfOpticalMaterial hero_optical;
     int culled_count;
 
     AfRigidBody bodies[64];
@@ -116,6 +126,7 @@ void af_engine_set_chrono_frame(AfEngine* eng, int mult);
 void af_engine_set_texture_tier(AfEngine* eng, AfTextureTier tier, int* out_w, int* out_h);
 
 int af_add_rigid_body(AfEngine* eng, float mass_kg, float radius, AfVec3 pos);
+int af_trigger_realistic_explosion(AfEngine* eng, AfVec3 origin, int explosion_type);
 void af_engine_step(AfEngine* eng, float dt);
 
 float af_get_render_scale(const AfEngine* eng);

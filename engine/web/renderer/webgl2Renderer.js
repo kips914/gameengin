@@ -1,16 +1,18 @@
 /**
- * AstraForge 3D Unified Engine — Hardware WebGL2 Renderer (v2.1.0 & v3.0.0)
- *  - Ping-Pong Temporal FBO Pipeline for AstraSR™ (DLSS Analogue) & ChronoFrame™ (Frame Generation)
- *  - 1080p -> 8K High-Res PBR Texture Binding + Trilinear/Anisotropic Mipmaps
- *  - Custom 3D Model VAO Support (OBJ / FBX / JSON up to 32-bit indices) + GPU Skeletal Wave
- *  - 6-Plane Frustum Culling + Mesh-VAO Batched Multi-Body & Traffic Rendering
- *  - Dedicated 3D Gerstner Wave Water Shader Pass
+ * AstraForge 3D Unified Engine — Next-Gen Hardware WebGL2 HDR Renderer (v2.1.0 & v3.0.0+)
+ *  - RGBA16F Floating-Point HDR Ping-Pong Temporal FBO Pipeline (auto-fallback to RGBA8)
+ *  - AstraSR™ 2.0 ("Astra DLSS 2.0": YCoCg Variance Clipping + Sobel RCAS 2.0) & ChronoFrame™ Frame Gen
+ *  - True See-Through Optical Glass Pass via Hardware VRAM Backdrop Copy + RGB Cauchy Dispersion!
+ *  - Upgraded LiteRay™ 3.1 Mirror Reflections (Floor/Roads/Water + Sunlit Clouds + Objects + Explosions)
+ *  - AstraVFX™ 2-Pass GPU Billboard Renderer (Volumetric Fireballs, Mach Shockwaves, Sparks, Smoke, Weather)
+ *  - HDR Specular Bloom + Anamorphic Cinema Glare Streaks + Multi-Ghost Camera Lens Flare!
  */
 import { Mat4 } from '../core/math3d.js';
 import {
   SKY_VERT, SKY_FRAG,
   PBR_LITERAY_VERT, PBR_LITERAY_FRAG,
   WATER_VERT, WATER_FRAG,
+  VFX_VERT, VFX_FRAG,
   POST_CAS_VERT, POST_CAS_FRAG,
   WIRE_VERT, WIRE_FRAG
 } from '../shaders/glslShaders.js';
@@ -25,6 +27,7 @@ import {
   createFloorDiscData,
   createWaterGridData
 } from './meshFactory.js';
+import { FLOATS_PER_VFX_VERT } from '../library/effectsLibrary.js';
 
 export const CUSTOM_MODEL_MESH_TYPE = 7;
 
@@ -72,6 +75,7 @@ class GLShader {
   setFloat(gl, n, v) { const l = this.loc(gl, n); if (l !== null) gl.uniform1f(l, v); }
   setVec2(gl, n, x, y) { const l = this.loc(gl, n); if (l !== null) gl.uniform2f(l, x, y); }
   setVec3(gl, n, x, y, z) { const l = this.loc(gl, n); if (l !== null) gl.uniform3f(l, x, y, z); }
+  setVec4(gl, n, x, y, z, w) { const l = this.loc(gl, n); if (l !== null) gl.uniform4f(l, x, y, z, w); }
   setVec4Array(gl, n, arr, count) { const l = this.loc(gl, n); if (l !== null) gl.uniform4fv(l, arr, 0, count * 4); }
   setMat4(gl, n, mat) { const l = this.loc(gl, n); if (l !== null) gl.uniformMatrix4fv(l, false, mat.m); }
 }
@@ -143,12 +147,30 @@ export class GLMesh {
   }
 }
 
+function projectWorldToScreenUV(vpMat, wx, wy, wz) {
+  const m = vpMat.m;
+  const cx = m[0] * wx + m[4] * wy + m[8] * wz + m[12];
+  const cy = m[1] * wx + m[5] * wy + m[9] * wz + m[13];
+  const cw = m[3] * wx + m[7] * wy + m[11] * wz + m[15];
+  if (cw <= 0.05) return [0.5, 0.5, 0.0];
+  const u = (cx / cw) * 0.5 + 0.5;
+  const v = (cy / cw) * 0.5 + 0.5;
+  // Smooth fade near screen borders so lens flares never pop abruptly
+  const edgeVis = Math.max(0, 1.0 - Math.max(Math.abs(u - 0.5), Math.abs(v - 0.5)) * 1.45);
+  return [u, v, edgeVis];
+}
+
 export class WebGL2Renderer {
   constructor(gl) {
     this.gl = gl;
+    // Enable floating-point HDR render targets when supported by the GPU!
+    this.hdrFloatExt = gl.getExtension('EXT_color_buffer_float');
+    gl.getExtension('OES_texture_float_linear');
+
     this.skyShader = new GLShader(gl, SKY_VERT, SKY_FRAG);
     this.pbrShader = new GLShader(gl, PBR_LITERAY_VERT, PBR_LITERAY_FRAG);
     this.waterShader = new GLShader(gl, WATER_VERT, WATER_FRAG);
+    this.vfxShader = new GLShader(gl, VFX_VERT, VFX_FRAG);
     this.postShader = new GLShader(gl, POST_CAS_VERT, POST_CAS_FRAG);
     this.wireShader = new GLShader(gl, WIRE_VERT, WIRE_FRAG);
 
@@ -156,17 +178,25 @@ export class WebGL2Renderer {
     this.clothVao = gl.createVertexArray();
     this.clothVbo = gl.createBuffer();
 
-    // Ping-pong pair of Offscreen FBOs for AstraSR™ Temporal History & ChronoFrame™ Optical Flow
+    // AstraVFX™ GPU Billboard VAO & Dynamic Stream VBO
+    this.vfxVao = gl.createVertexArray();
+    this.vfxVbo = gl.createBuffer();
+    this._setupVfxVao(gl);
+
+    // Ping-pong HDR FBOs + Scene Backdrop Texture for Real Glass Refraction!
     this.fbos = [null, null];
     this.fboTexs = [null, null];
+    this.backdropTex = null;
     this.fboDepth = null;
     this.fboW = 0;
     this.fboH = 0;
     this.pingIndex = 0;
     this.hasHistory = false;
+    this.isHdrActive = false;
 
     this.dummyWhiteTex = this._createDummyWhiteTex(gl);
     this.customHeroMesh = null;
+    this._glassQueue = [];
 
     this.wireframeOverlay = false;
     this.forcedLodOffset = 0;
@@ -178,6 +208,27 @@ export class WebGL2Renderer {
     this.meshBank = this._buildMeshBank(gl);
     this.waterMeshHigh = new GLMesh(gl, createWaterGridData(24.5, 52));
     this.waterMeshEco = new GLMesh(gl, createWaterGridData(24.5, 28));
+  }
+
+  get hdrSupported() {
+    return this.isHdrActive;
+  }
+
+  _setupVfxVao(gl) {
+    gl.bindVertexArray(this.vfxVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.vfxVbo);
+    const stride = FLOATS_PER_VFX_VERT * 4; // 48 bytes
+    gl.enableVertexAttribArray(0); // a_Center (vec3)
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0);
+    gl.enableVertexAttribArray(1); // a_Corner (vec2)
+    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, stride, 12);
+    gl.enableVertexAttribArray(2); // a_SizeSeed (vec2)
+    gl.vertexAttribPointer(2, 2, gl.FLOAT, false, stride, 20);
+    gl.enableVertexAttribArray(3); // a_KindLife (vec2)
+    gl.vertexAttribPointer(3, 2, gl.FLOAT, false, stride, 28);
+    gl.enableVertexAttribArray(4); // a_Color (vec3)
+    gl.vertexAttribPointer(4, 3, gl.FLOAT, false, stride, 36);
+    gl.bindVertexArray(null);
   }
 
   _createDummyWhiteTex(gl) {
@@ -236,6 +287,21 @@ export class WebGL2Renderer {
     return bank;
   }
 
+  _allocSceneColorTex(gl, w, h, useHdr16F) {
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    if (useHdr16F) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    } else {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    }
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return tex;
+  }
+
   _ensurePingPongFbos(w, h) {
     const gl = this.gl;
     w = Math.max(64, w | 0);
@@ -246,6 +312,7 @@ export class WebGL2Renderer {
       if (this.fbos[i]) gl.deleteFramebuffer(this.fbos[i]);
       if (this.fboTexs[i]) gl.deleteTexture(this.fboTexs[i]);
     }
+    if (this.backdropTex) gl.deleteTexture(this.backdropTex);
     if (this.fboDepth) gl.deleteRenderbuffer(this.fboDepth);
 
     this.fboW = w;
@@ -256,22 +323,32 @@ export class WebGL2Renderer {
     gl.bindRenderbuffer(gl.RENDERBUFFER, this.fboDepth);
     gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
 
-    for (let i = 0; i < 2; i++) {
-      const tex = gl.createTexture();
-      gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-
-      const fb = gl.createFramebuffer();
-      gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, this.fboDepth);
-
-      this.fboTexs[i] = tex;
-      this.fbos[i] = fb;
+    let tryHdr = Boolean(this.hdrFloatExt);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let ok = true;
+      for (let i = 0; i < 2; i++) {
+        const tex = this._allocSceneColorTex(gl, w, h, tryHdr);
+        const fb = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, this.fboDepth);
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+          ok = false;
+        }
+        this.fboTexs[i] = tex;
+        this.fbos[i] = fb;
+      }
+      if (ok) {
+        this.backdropTex = this._allocSceneColorTex(gl, w, h, tryHdr);
+        this.isHdrActive = tryHdr;
+        break;
+      }
+      // Clean up & fallback to RGBA8
+      for (let i = 0; i < 2; i++) {
+        gl.deleteFramebuffer(this.fbos[i]);
+        gl.deleteTexture(this.fboTexs[i]);
+      }
+      tryHdr = false;
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
@@ -309,51 +386,70 @@ export class WebGL2Renderer {
 
     const currIdx = this.pingIndex;
     const prevIdx = 1 - currIdx;
+    const vfx = engine.effectsLibrary;
+    const flashInt = (vfx && vfx.flashIntensity > 0.01) ? vfx.flashIntensity : 0.0;
+    const fp = vfx ? vfx.flashPos : [0, 1, 0];
+    const fc = vfx ? vfx.flashColor : [1, 0.6, 0.2];
+    const fr = vfx ? vfx.flashRadius : 12.0;
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbos[currIdx]);
     gl.viewport(0, 0, rw, rh);
-    gl.clearColor(0.06, 0.09, 0.16, 1.0);
+    gl.clearColor(0.05, 0.08, 0.15, 1.0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-    // 1. Sky Dome
+    // 1. Volumetric Cloud Sky Dome
     gl.depthMask(false);
     gl.disable(gl.DEPTH_TEST);
     this.skyShader.use(gl);
     this.skyShader.setMat4(gl, 'u_InvVP', engine.camera.invVP);
     this.skyShader.setVec3(gl, 'u_CamPos', engine.camera.position.x, engine.camera.position.y, engine.camera.position.z);
     this.skyShader.setVec3(gl, 'u_SunDir', engine.sunDir.x, engine.sunDir.y, engine.sunDir.z);
+    this.skyShader.setFloat(gl, 'u_Time', engine.elapsedSec);
+    this.skyShader.setVec4(gl, 'u_FlashColorInt', fc[0], fc[1], fc[2], flashInt);
     gl.bindVertexArray(this.emptyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     this.lastDrawCalls++;
 
-    // 2. Opaque PBR + LiteRay™ Scene & Static Map Batches
+    // 2. Opaque PBR + LiteRay™ 3.1 Scene & Static Map Batches
     gl.depthMask(true);
     gl.enable(gl.DEPTH_TEST);
     gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.BACK);
 
     this.pbrShader.use(gl);
+    this.pbrShader.setMat4(gl, 'u_VP', engine.camera.vp);
     this.pbrShader.setVec3(gl, 'u_CamPos', engine.camera.position.x, engine.camera.position.y, engine.camera.position.z);
     this.pbrShader.setVec3(gl, 'u_SunDir', engine.sunDir.x, engine.sunDir.y, engine.sunDir.z);
     this.pbrShader.setFloat(gl, 'u_FloorY', engine.physics.floorY);
+    this.pbrShader.setInt(gl, 'u_FloorPatternType', engine.floor ? engine.floor.material.patternType : 1);
     this.pbrShader.setFloat(gl, 'u_Time', engine.elapsedSec);
     this.pbrShader.setInt(gl, 'u_BuoyancyWaterEnabled', engine.physics.buoyancyEnabled ? 1 : 0);
     this.pbrShader.setFloat(gl, 'u_WaterLevelY', engine.physics.waterLevelY);
+    this.pbrShader.setVec4(gl, 'u_FlashPosRad', fp[0], fp[1], fp[2], fr);
+    this.pbrShader.setVec4(gl, 'u_FlashColorInt', fc[0], fc[1], fc[2], flashInt);
 
-    // AstraSR™ Sub-Pixel Jitter (in NDC units)
+    // AstraSR™ 2.0 Sub-Pixel Jitter
     const jx = (isV3 && engine.astraSR) ? (engine.astraSR.jitterX * 1.35) / rw : 0;
     const jy = (isV3 && engine.astraSR) ? (engine.astraSR.jitterY * 1.35) / rh : 0;
     this.pbrShader.setVec2(gl, 'u_JitterOffset', jx, jy);
     this.pbrShader.setFloat(gl, 'u_AnimWaveAmp', 0.0);
     this.pbrShader.setFloat(gl, 'u_AnimWavePhase', 0.0);
 
-    // High-Resolution 1080p-8K Albedo Map binding
+    // High-Resolution 1080p-8K AstraTex™ Library Texture Binding
     const texActive = engine.textureManager && engine.textureManager.isActive(engine.engineVersion);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, texActive ? engine.textureManager.activeTexture : this.dummyWhiteTex);
     this.pbrShader.setInt(gl, 'u_AlbedoMap', 1);
     this.pbrShader.setInt(gl, 'u_UseAlbedoMap', 0);
     this.pbrShader.setFloat(gl, 'u_TexDetailScale', texActive ? engine.textureManager.detailScale : 1.0);
+    this.pbrShader.setFloat(gl, 'u_TexEmissiveBoost', texActive ? engine.textureManager.getActiveEmissiveBoost() : 0.0);
+
+    // Backdrop refraction disabled during Opaque pass
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.dummyWhiteTex);
+    this.pbrShader.setInt(gl, 'u_BackdropTex', 2);
+    this.pbrShader.setInt(gl, 'u_UseBackdropRefraction', 0);
+    this.pbrShader.setFloat(gl, 'u_DispersionStrength', (!vfx || vfx.chromaticDispersion) ? 1.0 : 0.0);
 
     engine.techRegistry.applyUniformsAll(gl, this.pbrShader, engine);
 
@@ -376,12 +472,17 @@ export class WebGL2Renderer {
     }
 
     const baseLod = Math.min(2, Math.max(0, engine.hyperOpt.recommendedLod + this.forcedLodOffset));
+    this._glassQueue.length = 0;
 
-    // 2B. Floor + Hero + Satellites
+    // 2B. Floor + Opaque Hero + Opaque Satellites (deferring Transmissive Glass to Pass 5!)
     for (const e of engine.entities) {
       if (!e.visible || e.isDynamicSpawn) continue;
       if (!e.isFloor && !engine.hyperOpt.isSphereInFrustum(e.position.x, e.position.y, e.position.z, e.getBoundingRadius() * 1.4)) {
         culled++;
+        continue;
+      }
+      if (!e.isFloor && e.material.transmission > 0.05) {
+        this._glassQueue.push(e);
         continue;
       }
 
@@ -394,7 +495,6 @@ export class WebGL2Renderer {
       }
       this.pbrShader.setInt(gl, 'u_UseAlbedoMap', (isHero && texActive) ? 1 : 0);
 
-      // Disable back-face culling on arbitrary imported OBJ/FBX/JSON meshes in case they have open surfaces
       if (e.meshType === CUSTOM_MODEL_MESH_TYPE) gl.disable(gl.CULL_FACE);
 
       Mat4.multiply(engine.camera.vp, e.modelMatrix, this.mvp);
@@ -416,7 +516,7 @@ export class WebGL2Renderer {
     this.pbrShader.setFloat(gl, 'u_AnimWaveAmp', 0.0);
     this.pbrShader.setInt(gl, 'u_UseAlbedoMap', 0);
 
-    // 2C. VAO-Batched Dynamic Physics Bodies + 6-Plane Frustum Culling
+    // 2C. VAO-Batched Opaque Dynamic Physics Bodies
     const spawnLod = (engine.entities.length > 18 || engine.hyperOpt.enabled) ? 2 : Math.min(2, baseLod + 1);
     for (let shape = 0; shape <= 5; shape++) {
       let boundMesh = null;
@@ -424,6 +524,10 @@ export class WebGL2Renderer {
         if (!e.visible || !e.isDynamicSpawn || e.meshType !== shape) continue;
         if (!engine.hyperOpt.isSphereInFrustum(e.position.x, e.position.y, e.position.z, e.getBoundingRadius() * 1.25)) {
           culled++;
+          continue;
+        }
+        if (e.material.transmission > 0.05) {
+          this._glassQueue.push(e);
           continue;
         }
         if (!boundMesh) {
@@ -485,6 +589,8 @@ export class WebGL2Renderer {
       this.waterShader.setFloat(gl, 'u_Time', engine.elapsedSec);
       this.waterShader.setVec3(gl, 'u_CamPos', engine.camera.position.x, engine.camera.position.y, engine.camera.position.z);
       this.waterShader.setVec3(gl, 'u_SunDir', engine.sunDir.x, engine.sunDir.y, engine.sunDir.z);
+      this.waterShader.setVec4(gl, 'u_FlashPosRad', fp[0], fp[1], fp[2], fr);
+      this.waterShader.setVec4(gl, 'u_FlashColorInt', fc[0], fc[1], fc[2], flashInt);
 
       const pCount = engine.liteRay.proxyCount;
       this.waterShader.setInt(gl, 'u_ProxyCount', pCount);
@@ -502,7 +608,93 @@ export class WebGL2Renderer {
       gl.enable(gl.CULL_FACE);
     }
 
-    // 4. Optional Soft-Body Cloth & Wireframe Overlay
+    // 4. AstraVFX™ Realistic 3D Explosions, Volumetric Fireballs, Shockwaves, Sparks & Weather!
+    if (vfx && (vfx.smokeVertCount > 0 || vfx.additiveVertCount > 0)) {
+      const vm = engine.camera.view.m;
+      const camRightX = vm[0], camRightY = vm[4], camRightZ = vm[8];
+      const camUpX = vm[1], camUpY = vm[5], camUpZ = vm[9];
+
+      gl.enable(gl.BLEND);
+      gl.depthMask(false);
+      gl.disable(gl.CULL_FACE);
+
+      this.vfxShader.use(gl);
+      this.vfxShader.setMat4(gl, 'u_VP', engine.camera.vp);
+      this.vfxShader.setVec3(gl, 'u_CamRight', camRightX, camRightY, camRightZ);
+      this.vfxShader.setVec3(gl, 'u_CamUp', camUpX, camUpY, camUpZ);
+      this.vfxShader.setFloat(gl, 'u_Time', engine.elapsedSec);
+      gl.bindVertexArray(this.vfxVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.vfxVbo);
+
+      // 4A. Volumetric Billowing Smoke Pass (Alpha-Blended)
+      if (vfx.smokeVertCount > 0) {
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        const sub = vfx.smokeVerts.subarray(0, vfx.smokeVertCount * FLOATS_PER_VFX_VERT);
+        gl.bufferData(gl.ARRAY_BUFFER, sub, gl.STREAM_DRAW);
+        gl.drawArrays(gl.TRIANGLES, 0, vfx.smokeVertCount);
+        this.lastDrawCalls++;
+        this.lastTriangles += vfx.smokeVertCount / 3;
+      }
+
+      // 4B. HDR Fireball, Mach Shockwave, Ballistic Sparks & Plasma Pass (Additive)
+      if (vfx.additiveVertCount > 0) {
+        gl.blendFunc(gl.ONE, gl.ONE);
+        const sub = vfx.additiveVerts.subarray(0, vfx.additiveVertCount * FLOATS_PER_VFX_VERT);
+        gl.bufferData(gl.ARRAY_BUFFER, sub, gl.STREAM_DRAW);
+        gl.drawArrays(gl.TRIANGLES, 0, vfx.additiveVertCount);
+        this.lastDrawCalls++;
+        this.lastTriangles += vfx.additiveVertCount / 3;
+      }
+
+      gl.bindVertexArray(null);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+      gl.enable(gl.CULL_FACE);
+    }
+
+    // 5. TRUE SEE-THROUGH OPTICAL GLASS PASS (Hardware VRAM Backdrop Snapshot + Lens Dispersion!)
+    if (this._glassQueue.length > 0) {
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, this.backdropTex);
+      gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, rw, rh);
+
+      this.pbrShader.use(gl);
+      this.pbrShader.setInt(gl, 'u_BackdropTex', 2);
+      this.pbrShader.setInt(gl, 'u_UseBackdropRefraction', 1);
+
+      for (let i = 0; i < this._glassQueue.length; i++) {
+        const e = this._glassQueue[i];
+        const isHero = (e === engine.hero);
+        if (isHero && isV3 && engine.animController) {
+          this.pbrShader.setFloat(gl, 'u_AnimWaveAmp', engine.animController.gpuWaveAmp);
+          this.pbrShader.setFloat(gl, 'u_AnimWavePhase', engine.animController.gpuWavePhase);
+        } else {
+          this.pbrShader.setFloat(gl, 'u_AnimWaveAmp', 0.0);
+        }
+        this.pbrShader.setInt(gl, 'u_UseAlbedoMap', (isHero && texActive) ? 1 : 0);
+
+        if (e.meshType === CUSTOM_MODEL_MESH_TYPE) gl.disable(gl.CULL_FACE);
+
+        Mat4.multiply(engine.camera.vp, e.modelMatrix, this.mvp);
+        const lod = e.isDynamicSpawn ? spawnLod : baseLod;
+        const mesh = this._resolveEntityMesh(e, lod);
+
+        this.pbrShader.setMat4(gl, 'u_MVP', this.mvp);
+        this.pbrShader.setMat4(gl, 'u_Model', e.modelMatrix);
+        this._bindMatUniforms(gl, e.material);
+        this.pbrShader.setInt(gl, 'u_CurrentEntityId', e.id);
+
+        mesh.draw(gl);
+        this.lastDrawCalls++;
+        this.lastTriangles += mesh.triangleCount;
+
+        if (e.meshType === CUSTOM_MODEL_MESH_TYPE) gl.enable(gl.CULL_FACE);
+      }
+      this.pbrShader.setInt(gl, 'u_UseBackdropRefraction', 0);
+      gl.bindVertexArray(null);
+    }
+
+    // 6. Optional Soft-Body Cloth & Wireframe Overlay
     if (engine.physics.cloth.enabled || engine.heroSpring.enabled || this.wireframeOverlay) {
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -557,12 +749,14 @@ export class WebGL2Renderer {
       gl.disable(gl.BLEND);
     }
 
-    // 5. Fullscreen AstraSR™ (DLSS Analogue) + ChronoFrame™ (Frame Generation) + ACES Filmic Upscale
+    // 7. Fullscreen AstraSR™ 2.0 (Astra DLSS 2.0) + ChronoFrame™ + HDR Bloom + Lens Flare Pass
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, screenW, screenH);
     gl.disable(gl.DEPTH_TEST);
 
-    const srCfg = (isV3 && engine.astraSR) ? engine.astraSR.getActiveConfig('3.0.0') : { temporalBlend: 0, sharpness: engine.hyperOpt.casSharpness };
+    const srCfg = (isV3 && engine.astraSR)
+      ? engine.astraSR.getActiveConfig('3.0.0')
+      : { temporalBlend: 0, sharpness: engine.hyperOpt.casSharpness };
     const chronoMult = (isV3 && engine.chronoFrame) ? engine.chronoFrame.getMultiplier('3.0.0') : 1;
 
     this.postShader.use(gl);
@@ -575,7 +769,7 @@ export class WebGL2Renderer {
     this.postShader.setInt(gl, 'u_HistoryTex', 1);
 
     this.postShader.setVec2(gl, 'u_TexelSize', 1.0 / rw, 1.0 / rh);
-    this.postShader.setFloat(gl, 'u_Sharpness', engine.hyperOpt.casSharpness);
+    this.postShader.setFloat(gl, 'u_Sharpness', (isV3 && srCfg.id > 0) ? srCfg.sharpness : engine.hyperOpt.casSharpness);
     this.postShader.setFloat(gl, 'u_TemporalBlend', this.hasHistory ? srCfg.temporalBlend : 0.0);
     this.postShader.setInt(gl, 'u_ChronoEnabled', (this.hasHistory && chronoMult > 1) ? 1 : 0);
     this.postShader.setVec2(
@@ -585,6 +779,26 @@ export class WebGL2Renderer {
       engine.chronoFrame ? engine.chronoFrame.motionVecY : 0
     );
     this.postShader.setFloat(gl, 'u_SubFrameAlpha', chronoMult > 1 ? 0.5 : 0.0);
+
+    // HDR Bloom + Optical Lens Flare uniforms
+    const bloomAmt = (vfx && vfx.bloomEnabled) ? vfx.bloomIntensity : 0.0;
+    const flareAmt = (vfx && vfx.lensFlareEnabled) ? vfx.flareIntensity : 0.0;
+    this.postShader.setFloat(gl, 'u_BloomStrength', bloomAmt);
+    this.postShader.setFloat(gl, 'u_FlareStrength', flareAmt);
+    this.postShader.setFloat(gl, 'u_Aspect', screenW / Math.max(1, screenH));
+
+    const sunScreen = projectWorldToScreenUV(
+      engine.camera.vp,
+      engine.camera.position.x + engine.sunDir.x * 90.0,
+      engine.camera.position.y + engine.sunDir.y * 90.0,
+      engine.camera.position.z + engine.sunDir.z * 90.0
+    );
+    this.postShader.setVec3(gl, 'u_SunScreenPos', sunScreen[0], sunScreen[1], sunScreen[2]);
+
+    const flashScreen = flashInt > 0.05
+      ? projectWorldToScreenUV(engine.camera.vp, fp[0], fp[1], fp[2])
+      : [0.5, 0.5, 0.0];
+    this.postShader.setVec3(gl, 'u_FlashScreenPos', flashScreen[0], flashScreen[1], flashScreen[2] * flashInt);
 
     gl.bindVertexArray(this.emptyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
