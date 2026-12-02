@@ -33,6 +33,7 @@
 
 ## Готовые артефакты в репозитории
 
-* **`AstraForge3D-TestApp.apk`** — подписанный (v1 + v2 + v3) установочный пакет для Android и Chromebook (`versionName="3.2.0"`, `versionCode="6"`).
-* **`AstraForge3D-Engine.zip`** — полный архив движка (WebGL 2.0 Студия, Android OpenGL ES 3.0 ядро, все 6 языковых SDK, библиотеки текстур и эффектов + `ИНСТРУКЦИЯ.md`).
+* **`AstraForge3D-PC-Benchmark.exe`** — автономный 64-битный нативный Windows-бенчмарк производительности ПК (**`OpenGL 3.3 HDR` + многопоточный тест процессора `FluxPhys™` + 6 автоматических сцен `Native 100%` vs `DLSS 2.0` vs `DLSS 1.5` + `1% Low FPS` + график времени кадра + автосохранение `AstraForge3D-Benchmark-Report.txt`**, не требует установки и сторонних `.dll`!).
+* **`AstraForge3D-TestApp.apk`** — подписанный (`v2 + v3`) установочный пакет для Android и Chromebook (`versionName="3.3.0"`, `versionCode="7"`).
+* **`AstraForge3D-Engine.zip`** — полный архив движка (`AstraForge3D-PC-Benchmark.exe`, исходники `pc-benchmark/`, WebGL 2.0 Студия, Android OpenGL ES 3.0 ядро, все 6 языковых SDK, библиотеки текстур и эффектов + `ИНСТРУКЦИЯ.md`).
 * **`ИНСТРУКЦИЯ.md`** — подробная документация на русском языке.

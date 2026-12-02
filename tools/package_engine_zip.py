@@ -9,10 +9,13 @@ import zipfile
 INCLUDE_PATHS = [
     "ИНСТРУКЦИЯ.md",
     "README.md",
+    "AstraForge3D-PC-Benchmark.exe",
+    "pc-benchmark",
     "engine",
     "studio",
     "examples",
     "tools/build_apk.sh",
+    "tools/build_pc_exe.sh",
     "tools/generate_icons.py",
     "tools/server.py",
     "android-test-app",
