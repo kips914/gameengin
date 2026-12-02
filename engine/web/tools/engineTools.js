@@ -39,7 +39,9 @@ export class EngineProfiler {
 export function serializeSceneToJson(engine) {
   return JSON.stringify({
     engine: 'AstraForge 3D Mobile Engine',
-    version: '1.0.0',
+    version: '2.0.0',
+    mapIndex: engine.worldMap ? engine.worldMap.currentMap : 0,
+    heroWeightKg: engine.currentWeightKg,
     sunAzimuthDeg: engine.sunAzimuthDeg,
     sunElevationDeg: engine.sunElevationDeg,
     customTech: {
@@ -55,6 +57,7 @@ export function serializeSceneToJson(engine) {
       material: e.material.name,
       metallic: e.material.metallic,
       roughness: e.material.roughness,
+      weightKg: e.rigidBody ? Number(e.rigidBody.mass.toFixed(2)) : 0,
       position: [
         Number(e.position.x.toFixed(3)),
         Number(e.position.y.toFixed(3)),

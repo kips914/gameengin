@@ -26,8 +26,8 @@ public final class Camera {
     public final Mat4 invViewProjMatrix = new Mat4();
 
     public void updateMatrices() {
-        pitchRad = Math.max(-0.22f, Math.min(1.38f, pitchRad));
-        distance = Math.max(1.85f, Math.min(8.5f, distance));
+        pitchRad = Math.max(-0.18f, Math.min(1.42f, pitchRad));
+        distance = Math.max(1.80f, Math.min(13.5f, distance));
 
         float cosP = (float) Math.cos(pitchRad);
         position.set(

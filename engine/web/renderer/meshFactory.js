@@ -239,7 +239,7 @@ export function createConeData(radius = 0.64, height = 1.30, slices = 44) {
   return b.toData();
 }
 
-export function createFloorDiscData(radius = 9.0, slices = 48) {
+export function createFloorDiscData(radius = 12.5, slices = 48) {
   const b = new MeshBuilder();
   const c = b.addVert(0, 0, 0, 0, 1, 0, 0.5, 0.5);
   for (let j = 0; j <= slices; j++) {
@@ -249,4 +249,114 @@ export function createFloorDiscData(radius = 9.0, slices = 48) {
   }
   for (let j = 0; j < slices; j++) b.addTri(c, 1 + j + 1, 1 + j);
   return b.toData();
+}
+
+export function createWaterGridData(halfExtent = 9.2, gridDivs = 46) {
+  const b = new MeshBuilder();
+  for (let iz = 0; iz <= gridDivs; iz++) {
+    const vz = iz / gridDivs;
+    const z = (vz * 2.0 - 1.0) * halfExtent;
+    for (let ix = 0; ix <= gridDivs; ix++) {
+      const ux = ix / gridDivs;
+      const x = (ux * 2.0 - 1.0) * halfExtent;
+      b.addVert(x, 0, z, 0, 1, 0, ux, vz);
+    }
+  }
+  const row = gridDivs + 1;
+  for (let iz = 0; iz < gridDivs; iz++) {
+    for (let ix = 0; ix < gridDivs; ix++) {
+      const i0 = iz * row + ix;
+      b.addQuad(i0, i0 + row, i0 + row + 1, i0 + 1);
+    }
+  }
+  return b.toData();
+}
+
+/**
+ * Static Map Batch Builder — merges dozens of houses, skyscrapers, roofs, trees & ramps
+ * into a single WebGL2 VAO for ultra-fast rendering.
+ */
+export class StaticBatchBuilder {
+  constructor() {
+    this.b = new MeshBuilder();
+  }
+
+  isEmpty() {
+    return this.b.tris.length === 0;
+  }
+
+  addBox(cx, cy, cz, hx, hy, hz, tiltXRad = 0) {
+    const c = Math.cos(tiltXRad);
+    const s = Math.sin(tiltXRad);
+    const faces = [
+      [[0,0,1], [1,0,0], [0,1,0], hx, hy, hz],
+      [[0,0,-1], [-1,0,0], [0,1,0], hx, hy, hz],
+      [[1,0,0], [0,0,-1], [0,1,0], hz, hy, hx],
+      [[-1,0,0], [0,0,1], [0,1,0], hz, hy, hx],
+      [[0,1,0], [1,0,0], [0,0,-1], hx, hz, hy],
+      [[0,-1,0], [1,0,0], [0,0,1], hx, hz, hy]
+    ];
+    for (let f = 0; f < 6; f++) {
+      const [fn, fu, fv, su, sv, sn] = faces[f];
+      const rny = fn[1] * c - fn[2] * s;
+      const rnz = fn[1] * s + fn[2] * c;
+      const corners = [[-1,-1], [1,-1], [1,1], [-1,1]];
+      const idx = [];
+      for (let k = 0; k < 4; k++) {
+        const cu = corners[k][0] * su;
+        const cv = corners[k][1] * sv;
+        const lx = fn[0] * sn + fu[0] * cu + fv[0] * cv;
+        const ly = fn[1] * sn + fu[1] * cu + fv[1] * cv;
+        const lz = fn[2] * sn + fu[2] * cu + fv[2] * cv;
+        const wy = cy + (ly * c - lz * s);
+        const wz = cz + (ly * s + lz * c);
+        idx.push(this.b.addVert(cx + lx, wy, wz, fn[0], rny, rnz, k === 1 || k === 2 ? su : 0, k >= 2 ? sv : 0));
+      }
+      this.b.addQuad(idx[0], idx[1], idx[2], idx[3]);
+    }
+  }
+
+  addPitchedRoof(cx, baseY, cz, hx, roofH, hz) {
+    const ridgeY = baseY + roofH;
+    const ny = hx, nx = roofH;
+    const i0 = this.b.addVert(cx - hx, baseY, cz + hz, -nx, ny, 0, 0, 0);
+    const i1 = this.b.addVert(cx - hx, baseY, cz - hz, -nx, ny, 0, 1, 0);
+    const i2 = this.b.addVert(cx, ridgeY, cz - hz, -nx, ny, 0, 1, 1);
+    const i3 = this.b.addVert(cx, ridgeY, cz + hz, -nx, ny, 0, 0, 1);
+    this.b.addQuad(i0, i1, i2, i3);
+
+    const j0 = this.b.addVert(cx + hx, baseY, cz - hz, nx, ny, 0, 0, 0);
+    const j1 = this.b.addVert(cx + hx, baseY, cz + hz, nx, ny, 0, 1, 0);
+    const j2 = this.b.addVert(cx, ridgeY, cz + hz, nx, ny, 0, 1, 1);
+    const j3 = this.b.addVert(cx, ridgeY, cz - hz, nx, ny, 0, 0, 1);
+    this.b.addQuad(j0, j1, j2, j3);
+
+    const gf0 = this.b.addVert(cx - hx, baseY, cz + hz, 0, 0, 1, 0, 0);
+    const gf1 = this.b.addVert(cx + hx, baseY, cz + hz, 0, 0, 1, 1, 0);
+    const gf2 = this.b.addVert(cx, ridgeY, cz + hz, 0, 0, 1, 0.5, 1);
+    this.b.addTri(gf0, gf1, gf2);
+
+    const gb0 = this.b.addVert(cx + hx, baseY, cz - hz, 0, 0, -1, 0, 0);
+    const gb1 = this.b.addVert(cx - hx, baseY, cz - hz, 0, 0, -1, 1, 0);
+    const gb2 = this.b.addVert(cx, ridgeY, cz - hz, 0, 0, -1, 0.5, 1);
+    this.b.addTri(gb0, gb1, gb2);
+  }
+
+  addCone(cx, baseY, cz, radius, height, slices = 10) {
+    const slope = radius / Math.max(0.05, height);
+    const apex = this.b.addVert(cx, baseY + height, cz, 0, 1, 0, 0.5, 1);
+    const ring = this.b.verts.length / 8;
+    for (let j = 0; j <= slices; j++) {
+      const th = (j / slices) * Math.PI * 2;
+      const cos = Math.cos(th), sin = Math.sin(th);
+      this.b.addVert(cx + cos * radius, baseY, cz + sin * radius, cos, slope, sin, j / slices, 0);
+    }
+    for (let j = 0; j < slices; j++) {
+      this.b.addTri(ring + j, apex, ring + j + 1);
+    }
+  }
+
+  toData() {
+    return this.b.toData();
+  }
 }

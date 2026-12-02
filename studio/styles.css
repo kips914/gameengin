@@ -169,6 +169,38 @@ body {
   box-shadow: 0 24px 65px rgba(0, 0, 0, 0.78), 0 0 0 2px rgba(56, 189, 248, 0.25);
 }
 
+.viewport-quickbar {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  display: flex;
+  gap: 8px;
+  z-index: 10;
+}
+
+.quick-pill {
+  background: rgba(13, 19, 34, 0.88);
+  border: 1px solid var(--border-col);
+  color: var(--text-main);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 7px 13px;
+  border-radius: 999px;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+.quick-pill.primary, .quick-pill.active {
+  background: rgba(14, 116, 144, 0.88);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.quick-pill:hover {
+  filter: brightness(1.12);
+}
+
 .viewport-hint {
   position: absolute;
   bottom: 14px;
@@ -194,7 +226,7 @@ body {
 
 .tabs {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 4px;
   padding: 10px;
   border-bottom: 1px solid var(--border-col);

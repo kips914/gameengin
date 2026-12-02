@@ -36,7 +36,7 @@ public final class TouchOrbitController {
     public void onPinchZoom(float scaleRatio, Camera cam) {
         if (scaleRatio > 0.05f) {
             cam.distance /= scaleRatio;
-            cam.distance = Math.max(1.85f, Math.min(8.5f, cam.distance));
+            cam.distance = Math.max(1.80f, Math.min(13.5f, cam.distance));
         }
     }
 

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>AstraForge 3D — Мобильный Игровой Движок и Тест-Стенд</title>
+  <title>AstraForge 3D v2.0 — Мобильный Игровой Движок и Встроенный Тест-Стенд</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -11,20 +11,22 @@
     <div class="brand">
       <div class="brand-logo">AF</div>
       <div>
-        <h1>AstraForge 3D Mobile Engine</h1>
-        <p>LiteRay™ Минимальная трассировка лучей • HyperOpt™ Оптимизация • AstraPhysics 3D</p>
+        <h1>AstraForge 3D Mobile Engine v2.0</h1>
+        <p>LiteRay™ Лучи • HyperOpt™ Оптимизация • 3D Карты • Честная физика форм, веса и воды</p>
       </div>
     </div>
 
     <div class="telemetry-bar">
       <div class="fps-pill" id="fpsBadge">60 FPS</div>
       <div class="metric-chip" id="msBadge">16.6 мс</div>
+      <div class="metric-chip" id="mapBadge">Карта: Студия</div>
+      <div class="metric-chip" id="weightBadge">Вес: 2.5 кг (Плавает)</div>
       <div class="metric-chip" id="gpuSaveBadge">HyperOpt: -39% GPU</div>
-      <div class="metric-chip" id="triBadge">4.2K треуг.</div>
       <div class="metric-chip" id="physBadge">CPU Физ: 0.08 мс</div>
     </div>
 
     <div class="downloads">
+      <button class="btn-accent" id="btnTopCenter" title="Мгновенно вернуть главный объект в середину сцены">🎯 В центр</button>
       <button class="btn-outline" id="btnPhoneFrame" title="Переключить рамку смартфона">Режим смартфона</button>
       <button class="btn-outline" id="btnExportJson">Экспорт JSON</button>
       <a class="btn-accent" href="../AstraForge3D-Engine.zip" download>Скачать Движок (.ZIP)</a>
@@ -35,8 +37,15 @@
   <main class="workspace" id="workspaceRoot">
     <section class="viewport-wrap" id="viewportWrap">
       <canvas id="glCanvas"></canvas>
+
+      <!-- Always-accessible floating action bar inside viewport -->
+      <div class="viewport-quickbar">
+        <button class="quick-pill primary" id="btnQuickCenter">🎯 Вернуть объект в середину</button>
+        <button class="quick-pill" id="btnQuickWater">🌊 Вода 3D: ВЫКЛ</button>
+      </div>
+
       <div class="viewport-hint">
-        ЛКМ / 1 палец — крутить выбранный 3D объект • Колесо / 2 пальца — зум • Двойной клик — импульс
+        ЛКМ / 1 палец — крутить 3D объект • Колесо / 2 пальца — зум • Двойной клик — импульс • «В центр» — возврат в середину
       </div>
     </section>
 
@@ -44,13 +53,14 @@
       <div class="tabs">
         <button class="tab active" data-tab="tab-obj">Объект</button>
         <button class="tab" data-tab="tab-mat">Материал</button>
-        <button class="tab" data-tab="tab-gfx">Графика и Техн.</button>
-        <button class="tab" data-tab="tab-phy">Физика и Инстр.</button>
+        <button class="tab" data-tab="tab-map">Карта</button>
+        <button class="tab" data-tab="tab-phy">Физика</button>
+        <button class="tab" data-tab="tab-gfx">Графика</button>
       </div>
 
       <!-- TAB 1: OBJECT -->
       <div class="panel active" id="tab-obj">
-        <h3>Выбор 3D объекта</h3>
+        <h3>3D Фигура (все 6 фигур имеют точную 3D-коллизию)</h3>
         <div class="grid-btns" id="shapeGrid">
           <button class="chip active" data-shape="0">Куб (Квадрат)</button>
           <button class="chip" data-shape="1">Шар (Сфера)</button>
@@ -60,11 +70,12 @@
           <button class="chip" data-shape="5">Конус</button>
         </div>
 
-        <h3>Управление вращением и камерой</h3>
-        <div class="row-btns">
+        <h3>Позиция, вращение и камера</h3>
+        <div class="grid-btns">
+          <button class="chip active" id="btnReturnCenterObj">🎯 В середину сцены</button>
+          <button class="chip" id="btnResetTransform">Сброс угла и камеры</button>
           <button class="chip" id="btnAutoRotate">Авто-вращение: ВЫКЛ</button>
-          <button class="chip active" id="btnTouchMode">Режим: Крутить объект</button>
-          <button class="chip" id="btnResetTransform">Сброс угла</button>
+          <button class="chip active" id="btnTouchMode">Палец: Объект</button>
         </div>
 
         <label class="slider-label">
@@ -101,7 +112,67 @@
         <input type="range" id="rngMetal" min="0" max="100" value="100" />
       </div>
 
-      <!-- TAB 3: GRAPHICS & CUSTOM TECH -->
+      <!-- TAB 3: GAME MAPS / LOCATIONS -->
+      <div class="panel" id="tab-map">
+        <h3>Выбор игровой карты / локации</h3>
+        <div class="grid-btns" id="mapGrid">
+          <button class="chip active" data-map="0">Студия (Полигон)</button>
+          <button class="chip" data-map="1">Дома (Деревня)</button>
+          <button class="chip" data-map="2">Город (Мегаполис)</button>
+          <button class="chip" data-map="3">Рампы (Паркур)</button>
+          <button class="chip" data-map="4" style="grid-column: span 2;">Кибер-Город (Неоновая ночь)</button>
+        </div>
+
+        <div class="info-box">
+          <strong>Особенности 3D-локаций (батч-рендер за 3–5 вызовов):</strong><br/>
+          • <b>Дома (Деревня):</b> коттеджи с двускатными крышами, трубами, окнами, деревьями и каменными дорожками.<br/>
+          • <b>Город:</b> асфальтовые проспекты с разметкой, тротуары и высотные небоскрёбы.<br/>
+          • <b>Рампы (Паркур):</b> наклонные трамплины, платформы и колонны для теста скатывания.<br/>
+          • <b>Кибер-Город:</b> ночной мокрый квартал с неоновой аркой для теста зеркал <code>LiteRay™</code>.<br/>
+          <em>Все дома, небоскрёбы и рампы имеют честную 3D-коллизию!</em>
+        </div>
+      </div>
+
+      <!-- TAB 4: PHYSICS, WEIGHT & 3D WATER -->
+      <div class="panel" id="tab-phy">
+        <h3>Гравитация, 3D-вода и возврат в центр</h3>
+        <div class="grid-btns">
+          <button class="chip" id="btnGravity">Гравитация: ВЫКЛ</button>
+          <button class="chip" id="btnWater">🌊 Вода 3D: ВЫКЛ</button>
+          <button class="chip active" id="btnReturnCenterPhy" style="grid-column: span 2;">🎯 Вернуть главный объект в середину</button>
+        </div>
+
+        <h3>Вес объекта (кг) и потопление в воде</h3>
+        <div class="grid-btns" id="weightPresetGrid">
+          <button class="chip" data-kg="0.5">Пенопласт 0.5 кг (Плавает)</button>
+          <button class="chip active" data-kg="2.5">Дерево 2.5 кг (На воде)</button>
+          <button class="chip" data-kg="12.0">Камень 12 кг (Тонет!)</button>
+          <button class="chip" data-kg="25.0">Свинец 25 кг (На дно!)</button>
+        </div>
+
+        <label class="slider-label">
+          <span id="lblWeightState">Плавает на воде (&le; 5.0 кг)</span>
+          <strong id="valWeight">2.5 кг</strong>
+        </label>
+        <input type="range" id="rngWeight" min="2" max="300" value="25" />
+
+        <h3>Массовая оптимизированная физика (Spatial Hash Grid)</h3>
+        <div class="grid-btns">
+          <button class="chip active" id="btnSpawn5">+5 тел (Все формы)</button>
+          <button class="chip active" id="btnSpawn15">+15 тел (Стресс-тест)</button>
+          <button class="chip" id="btnExplosion">💥 Взрывная волна!</button>
+          <button class="chip" id="btnClearBodies">Очистить тела</button>
+          <button class="chip" id="btnSpring">Пружина: ВЫКЛ</button>
+          <button class="chip" id="btnVortex">Вихрь: ВЫКЛ</button>
+          <button class="chip" id="btnCloth" style="grid-column: span 2;">Мягкая ткань (Verlet): ВЫКЛ</button>
+        </div>
+
+        <div class="info-box" id="HierarchyReadout">
+          Загрузка инспектора сцены...
+        </div>
+      </div>
+
+      <!-- TAB 5: GRAPHICS & CUSTOM TECH -->
       <div class="panel" id="tab-gfx">
         <h3>Пресеты качества графики</h3>
         <div class="grid-btns" id="presetGrid">
@@ -117,21 +188,21 @@
             <input type="checkbox" id="chkLiteRay" checked />
             <div>
               <strong>LiteRay™ — Мин. трассировка лучей</strong>
-              <small>Реальные отражения объектов и пола с нагрузкой на CPU &lt;0.05 мс</small>
+              <small>Отражения объектов, домов и воды с отсечением важности (&lt;0.04 мс CPU)</small>
             </div>
           </label>
           <label class="tech-card">
             <input type="checkbox" id="chkHyperOpt" checked />
             <div>
               <strong>HyperOpt™ — Повышенная оптимизация</strong>
-              <small>Динамический FBO + CAS-резкость + Auto-LOD + отсечение шейдеров</small>
+              <small>Динамический FBO + CAS-резкость + VAO-батчинг + Auto-LOD</small>
             </div>
           </label>
           <label class="tech-card">
             <input type="checkbox" id="chkNanoGI" checked />
             <div>
               <strong>NanoGI™ — Аналитическое глоб. освещение</strong>
-              <small>Непрямой отскок света неба и студии без тяжёлых лайтмап</small>
+              <small>Непрямой отскок света неба и зданий без тяжёлых лайтмап</small>
             </div>
           </label>
           <label class="tech-card">
@@ -161,25 +232,6 @@
           <strong id="valSun">42°</strong>
         </label>
         <input type="range" id="rngSun" min="0" max="360" value="42" />
-      </div>
-
-      <!-- TAB 4: PHYSICS & TOOLS -->
-      <div class="panel" id="tab-phy">
-        <h3>Физический движок AstraPhysics 3D</h3>
-        <div class="grid-btns">
-          <button class="chip" id="btnGravity">Гравитация: ВЫКЛ</button>
-          <button class="chip active" id="btnSpawnBodies">+ Спавн твёрдых тел</button>
-          <button class="chip" id="btnExplosion">Взрывная волна!</button>
-          <button class="chip" id="btnSpring">Пружинный подвес: ВЫКЛ</button>
-          <button class="chip" id="btnWater">Плавучесть (Вода): ВЫКЛ</button>
-          <button class="chip" id="btnVortex">Вихревое поле: ВЫКЛ</button>
-          <button class="chip" id="btnCloth">Ткань (Verlet): ВЫКЛ</button>
-          <button class="chip" id="btnClearBodies">Очистить сцену</button>
-        </div>
-
-        <div class="info-box" id="HierarchyReadout">
-          Загрузка инспектора сцены...
-        </div>
       </div>
     </aside>
   </main>
