@@ -32,6 +32,7 @@ OUT_EXE="$ROOT_DIR/AstraForge3D-PC-Benchmark.exe"
   "$ROOT_DIR/pc-benchmark/AstraForgeBenchmark.cpp" "$WORK_RES" \
   -o "$OUT_EXE" \
   -Wl,--subsystem,windows -lopengl32 -lgdi32 -luser32 -lwinmm
+rm -f "$ROOT_DIR/AstraForgeBenchmark.lib" "$ROOT_DIR/AstraForge3D-PC-Benchmark.lib" "$WORK_RES"
 
 echo "[4/4] Verifying PE32+ x86_64 header, discrete GPU exports & zero non-OS DLL dependencies..."
 objdump -f "$OUT_EXE"
