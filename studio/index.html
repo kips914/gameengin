@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>AstraForge 3D — Мобильный Игровой Движок и Тест-Стенд</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">AF</div>
+      <div>
+        <h1>AstraForge 3D Mobile Engine</h1>
+        <p>LiteRay™ Минимальная трассировка лучей • HyperOpt™ Оптимизация • AstraPhysics 3D</p>
+      </div>
+    </div>
+
+    <div class="telemetry-bar">
+      <div class="fps-pill" id="fpsBadge">60 FPS</div>
+      <div class="metric-chip" id="msBadge">16.6 мс</div>
+      <div class="metric-chip" id="gpuSaveBadge">HyperOpt: -39% GPU</div>
+      <div class="metric-chip" id="triBadge">4.2K треуг.</div>
+      <div class="metric-chip" id="physBadge">CPU Физ: 0.08 мс</div>
+    </div>
+
+    <div class="downloads">
+      <button class="btn-outline" id="btnPhoneFrame" title="Переключить рамку смартфона">Режим смартфона</button>
+      <button class="btn-outline" id="btnExportJson">Экспорт JSON</button>
+      <a class="btn-accent" href="../AstraForge3D-Engine.zip" download>Скачать Движок (.ZIP)</a>
+      <a class="btn-emerald" href="../AstraForge3D-TestApp.apk" download>Скачать Тест (.APK)</a>
+    </div>
+  </header>
+
+  <main class="workspace" id="workspaceRoot">
+    <section class="viewport-wrap" id="viewportWrap">
+      <canvas id="glCanvas"></canvas>
+      <div class="viewport-hint">
+        ЛКМ / 1 палец — крутить выбранный 3D объект • Колесо / 2 пальца — зум • Двойной клик — импульс
+      </div>
+    </section>
+
+    <aside class="inspector">
+      <div class="tabs">
+        <button class="tab active" data-tab="tab-obj">Объект</button>
+        <button class="tab" data-tab="tab-mat">Материал</button>
+        <button class="tab" data-tab="tab-gfx">Графика и Техн.</button>
+        <button class="tab" data-tab="tab-phy">Физика и Инстр.</button>
+      </div>
+
+      <!-- TAB 1: OBJECT -->
+      <div class="panel active" id="tab-obj">
+        <h3>Выбор 3D объекта</h3>
+        <div class="grid-btns" id="shapeGrid">
+          <button class="chip active" data-shape="0">Куб (Квадрат)</button>
+          <button class="chip" data-shape="1">Шар (Сфера)</button>
+          <button class="chip" data-shape="2">Цилиндр</button>
+          <button class="chip" data-shape="3">Тор (Кольцо)</button>
+          <button class="chip" data-shape="4">Капсула</button>
+          <button class="chip" data-shape="5">Конус</button>
+        </div>
+
+        <h3>Управление вращением и камерой</h3>
+        <div class="row-btns">
+          <button class="chip" id="btnAutoRotate">Авто-вращение: ВЫКЛ</button>
+          <button class="chip active" id="btnTouchMode">Режим: Крутить объект</button>
+          <button class="chip" id="btnResetTransform">Сброс угла</button>
+        </div>
+
+        <label class="slider-label">
+          <span>Масштаб объекта</span>
+          <strong id="valScale">1.00x</strong>
+        </label>
+        <input type="range" id="rngScale" min="50" max="165" value="100" />
+      </div>
+
+      <!-- TAB 2: MATERIAL -->
+      <div class="panel" id="tab-mat">
+        <h3>PBR и LiteRay™ Материалы</h3>
+        <div class="grid-btns" id="matGrid">
+          <button class="chip active" data-mat="0">Зеркало</button>
+          <button class="chip" data-mat="1">Золото</button>
+          <button class="chip" data-mat="2">Стекло (Кристалл)</button>
+          <button class="chip" data-mat="3">Рубин-Хром</button>
+          <button class="chip" data-mat="4">Мрамор</button>
+          <button class="chip" data-mat="5">Керамика</button>
+          <button class="chip" data-mat="6">Неон</button>
+          <button class="chip" data-mat="7">Голограмма</button>
+        </div>
+
+        <label class="slider-label">
+          <span>Шероховатость (Roughness)</span>
+          <strong id="valRough">0.02</strong>
+        </label>
+        <input type="range" id="rngRough" min="2" max="100" value="2" />
+
+        <label class="slider-label">
+          <span>Металличность (Metallic)</span>
+          <strong id="valMetal">1.00</strong>
+        </label>
+        <input type="range" id="rngMetal" min="0" max="100" value="100" />
+      </div>
+
+      <!-- TAB 3: GRAPHICS & CUSTOM TECH -->
+      <div class="panel" id="tab-gfx">
+        <h3>Пресеты качества графики</h3>
+        <div class="grid-btns" id="presetGrid">
+          <button class="chip" data-preset="low">Эко (Низкие)</button>
+          <button class="chip" data-preset="medium">Средние</button>
+          <button class="chip active" data-preset="high">Высокие</button>
+          <button class="chip" data-preset="ultra">Ультра</button>
+        </div>
+
+        <h3>Кастомные технологии движка</h3>
+        <div class="tech-list">
+          <label class="tech-card">
+            <input type="checkbox" id="chkLiteRay" checked />
+            <div>
+              <strong>LiteRay™ — Мин. трассировка лучей</strong>
+              <small>Реальные отражения объектов и пола с нагрузкой на CPU &lt;0.05 мс</small>
+            </div>
+          </label>
+          <label class="tech-card">
+            <input type="checkbox" id="chkHyperOpt" checked />
+            <div>
+              <strong>HyperOpt™ — Повышенная оптимизация</strong>
+              <small>Динамический FBO + CAS-резкость + Auto-LOD + отсечение шейдеров</small>
+            </div>
+          </label>
+          <label class="tech-card">
+            <input type="checkbox" id="chkNanoGI" checked />
+            <div>
+              <strong>NanoGI™ — Аналитическое глоб. освещение</strong>
+              <small>Непрямой отскок света неба и студии без тяжёлых лайтмап</small>
+            </div>
+          </label>
+          <label class="tech-card">
+            <input type="checkbox" id="chkMicroShadow" checked />
+            <div>
+              <strong>MicroShadow™ — Мягкие полутени</strong>
+              <small>Контактные тени без расхода 32 МБ VRAM на теневые карты</small>
+            </div>
+          </label>
+          <label class="tech-card">
+            <input type="checkbox" id="chkWireframe" />
+            <div>
+              <strong>Инструмент: Полигональная сетка (Wireframe)</strong>
+              <small>Визуализация треугольников и уровней детализации Auto-LOD</small>
+            </div>
+          </label>
+        </div>
+
+        <label class="slider-label">
+          <span>Макс. масштаб рендера</span>
+          <strong id="valResScale">100%</strong>
+        </label>
+        <input type="range" id="rngResScale" min="50" max="100" value="100" />
+
+        <label class="slider-label">
+          <span>Азимут Солнца</span>
+          <strong id="valSun">42°</strong>
+        </label>
+        <input type="range" id="rngSun" min="0" max="360" value="42" />
+      </div>
+
+      <!-- TAB 4: PHYSICS & TOOLS -->
+      <div class="panel" id="tab-phy">
+        <h3>Физический движок AstraPhysics 3D</h3>
+        <div class="grid-btns">
+          <button class="chip" id="btnGravity">Гравитация: ВЫКЛ</button>
+          <button class="chip active" id="btnSpawnBodies">+ Спавн твёрдых тел</button>
+          <button class="chip" id="btnExplosion">Взрывная волна!</button>
+          <button class="chip" id="btnSpring">Пружинный подвес: ВЫКЛ</button>
+          <button class="chip" id="btnWater">Плавучесть (Вода): ВЫКЛ</button>
+          <button class="chip" id="btnVortex">Вихревое поле: ВЫКЛ</button>
+          <button class="chip" id="btnCloth">Ткань (Verlet): ВЫКЛ</button>
+          <button class="chip" id="btnClearBodies">Очистить сцену</button>
+        </div>
+
+        <div class="info-box" id="HierarchyReadout">
+          Загрузка инспектора сцены...
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
