@@ -4,18 +4,21 @@ import android.opengl.GLES30;
 import com.astraforge.engine.core.AstraEngine;
 import com.astraforge.engine.core.Entity;
 import com.astraforge.engine.math.Mat4;
+import com.astraforge.engine.world.BackgroundTrafficManager;
 import com.astraforge.engine.world.WorldMapManager;
 import java.util.List;
 
 /**
- * OpenGL ES 3.0 Mobile Renderer (v2.0):
- *  - Mesh-VAO Batched Rendering for 50+ physics bodies without VAO driver stalls
- *  - Static Architectural Map Batch Rendering (entire City/Village in 3-5 draw calls!)
- *  - Dedicated 3D Gerstner Wave Water Shader Pass with Fresnel, Caustics & Shoreline Foam
- *  - Dynamic-Resolution Offscreen FBO + HyperOpt™ CAS Sharpening
+ * OpenGL ES 3.0 Unified Mobile & Tablet/PC Renderer (v2.1.0 ⇄ v3.0.0):
+ *  - Ping-Pong Temporal FBO Pipeline for AstraSR™ (DLSS Analogue) & ChronoFrame™ (Frame Generation)
+ *  - 1080p -> 8K High-Res PBR Texture Binding
+ *  - Custom 3D Model Rendering (.OBJ / .FBX / .JSON) + GPU Skeletal Wave Deformation
+ *  - 6-Plane Frustum Culling + Mesh-VAO Batched Multi-Body & Traffic Rendering
+ *  - Dedicated 3D Gerstner Wave Water Shader Pass
  */
 public final class AstraRenderer {
     private final Mesh[][] meshBank = new Mesh[7][3];
+    private Mesh customHeroMesh = null;
     private Mesh waterGridHigh;
     private Mesh waterGridEco;
     private int fullscreenVaoId = 0;
@@ -25,7 +28,11 @@ public final class AstraRenderer {
     private final ShaderProgram waterShader = new ShaderProgram(AstraShaders.WATER_VERT, AstraShaders.WATER_FRAG);
     private final ShaderProgram postCasShader = new ShaderProgram(AstraShaders.POST_CAS_VERT, AstraShaders.POST_CAS_FRAG);
     private final ShaderProgram wireShader = new ShaderProgram(AstraShaders.WIRE_VERT, AstraShaders.WIRE_FRAG);
-    private final OffscreenFBO sceneFbo = new OffscreenFBO();
+
+    private final OffscreenFBO sceneFboA = new OffscreenFBO();
+    private final OffscreenFBO sceneFboB = new OffscreenFBO();
+    private boolean pingFlip = false;
+    private boolean hasHistory = false;
 
     public int surfaceWidth = 1080;
     public int surfaceHeight = 1920;
@@ -40,6 +47,14 @@ public final class AstraRenderer {
 
     public AstraRenderer() {
         buildMeshBank();
+    }
+
+    public void setCustomHeroMesh(Mesh m) {
+        this.customHeroMesh = m;
+    }
+
+    public void resetTemporalHistory() {
+        this.hasHistory = false;
     }
 
     private void buildMeshBank() {
@@ -64,16 +79,17 @@ public final class AstraRenderer {
         meshBank[MeshFactory.MESH_CAPSULE][2] = MeshFactory.createCapsule(0.45f, 0.68f, 14, 4);
 
         meshBank[MeshFactory.MESH_CONE][0] = MeshFactory.createCone(0.64f, 1.30f, 44);
+        meshBank[MeshFactory.MESH_CONE][1] = MeshFactory.createCone(0.64f, 26, 26);
         meshBank[MeshFactory.MESH_CONE][1] = MeshFactory.createCone(0.64f, 1.30f, 26);
         meshBank[MeshFactory.MESH_CONE][2] = MeshFactory.createCone(0.64f, 1.30f, 14);
 
-        Mesh floor = MeshFactory.createFloorDisc(12.5f, 48);
+        Mesh floor = MeshFactory.createFloorDisc(36.0f, 64);
         meshBank[MeshFactory.MESH_FLOOR][0] = floor;
         meshBank[MeshFactory.MESH_FLOOR][1] = floor;
         meshBank[MeshFactory.MESH_FLOOR][2] = floor;
 
-        waterGridHigh = MeshFactory.createWaterGrid(9.2f, 44);
-        waterGridEco = MeshFactory.createWaterGrid(9.2f, 24);
+        waterGridHigh = MeshFactory.createWaterGrid(24.5f, 52);
+        waterGridEco = MeshFactory.createWaterGrid(24.5f, 28);
     }
 
     public void onSurfaceCreated(AstraEngine engine) {
@@ -82,13 +98,16 @@ public final class AstraRenderer {
         waterShader.markContextLost();
         postCasShader.markContextLost();
         wireShader.markContextLost();
-        sceneFbo.markContextLost();
+        sceneFboA.markContextLost();
+        sceneFboB.markContextLost();
+        hasHistory = false;
 
         for (int t = 0; t < meshBank.length; t++) {
             for (int l = 0; l < 3; l++) {
                 if (meshBank[t][l] != null) meshBank[t][l].markContextLost();
             }
         }
+        if (customHeroMesh != null) customHeroMesh.markContextLost();
         if (waterGridHigh != null) waterGridHigh.markContextLost();
         if (waterGridEco != null) waterGridEco.markContextLost();
 
@@ -101,6 +120,8 @@ public final class AstraRenderer {
         GLES30.glGenVertexArrays(1, vaos, 0);
         fullscreenVaoId = vaos[0];
 
+        engine.textureManager.onSurfaceCreated();
+
         GLES30.glEnable(GLES30.GL_DEPTH_TEST);
         GLES30.glEnable(GLES30.GL_CULL_FACE);
         GLES30.glCullFace(GLES30.GL_BACK);
@@ -109,18 +130,39 @@ public final class AstraRenderer {
     public void onSurfaceChanged(int width, int height) {
         this.surfaceWidth = Math.max(1, width);
         this.surfaceHeight = Math.max(1, height);
+        this.hasHistory = false;
+    }
+
+    private Mesh resolveEntityMesh(Entity e, int lod) {
+        if (e.meshType == MeshFactory.MESH_CUSTOM_MODEL && customHeroMesh != null) {
+            return customHeroMesh;
+        }
+        return meshBank[Math.max(0, Math.min(6, e.meshType))][lod];
     }
 
     public void render(AstraEngine engine) {
         lastDrawCalls = 0;
         lastTriangles = 0;
+        int culled = 0;
 
-        float scale = engine.hyperOptTech.getEffectiveRenderScale();
+        boolean isV3 = engine.isVersion3();
+        float scale = engine.hyperOptTech.getEffectiveRenderScale(engine);
         int fboW = Math.max(64, Math.round(surfaceWidth * scale));
         int fboH = Math.max(64, Math.round(surfaceHeight * scale));
-        sceneFbo.ensureSize(fboW, fboH);
 
-        sceneFbo.bind();
+        // Pre-bake 1080p-8K GPU procedural texture if dirty BEFORE binding scene FBO!
+        engine.textureManager.ensureReadyAndBind(1, fullscreenVaoId, isV3);
+
+        if (sceneFboA.width != fboW || sceneFboA.height != fboH) {
+            hasHistory = false;
+        }
+        sceneFboA.ensureSize(fboW, fboH);
+        sceneFboB.ensureSize(fboW, fboH);
+
+        OffscreenFBO currFbo = pingFlip ? sceneFboB : sceneFboA;
+        OffscreenFBO prevFbo = pingFlip ? sceneFboA : sceneFboB;
+
+        currFbo.bind();
         GLES30.glClearColor(0.06f, 0.09f, 0.16f, 1.0f);
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT | GLES30.GL_DEPTH_BUFFER_BIT);
 
@@ -149,9 +191,21 @@ public final class AstraRenderer {
         pbrShader.setInt("u_BuoyancyWaterEnabled", engine.physics.buoyancyEnabled ? 1 : 0);
         pbrShader.setFloat("u_WaterLevelY", engine.physics.waterLevelY);
 
+        float jx = isV3 ? (engine.astraSRTech.jitterX * 1.35f) / fboW : 0f;
+        float jy = isV3 ? (engine.astraSRTech.jitterY * 1.35f) / fboH : 0f;
+        pbrShader.setVec2("u_JitterOffset", jx, jy);
+        pbrShader.setFloat("u_AnimWaveAmp", 0f);
+        pbrShader.setFloat("u_AnimWavePhase", 0f);
+
+        boolean texActive = isV3 && engine.textureManager.currentStyle > 0;
+        engine.textureManager.ensureReadyAndBind(1, fullscreenVaoId, isV3);
+        pbrShader.setInt("u_AlbedoMap", 1);
+        pbrShader.setInt("u_UseAlbedoMap", 0);
+        pbrShader.setFloat("u_TexDetailScale", engine.textureManager.getDetailScale());
+
         engine.techRegistry.applyUniformsAll(pbrShader, engine);
 
-        // Draw Static Architectural Map Batches (Houses, Roofs, Skyscrapers, Ramps in just 3-5 draw calls!)
+        // Static Architectural Map Batches
         List<WorldMapManager.StaticBatchDraw> mapBatches = engine.worldMap.mapBatches;
         if (!mapBatches.isEmpty()) {
             identityModel.identity();
@@ -167,7 +221,6 @@ public final class AstraRenderer {
             }
         }
 
-        // Precompute model matrices once for all visible entities
         List<Entity> entities = engine.scene.entities;
         int entityCount = entities.size();
         for (int i = 0; i < entityCount; i++) {
@@ -177,31 +230,55 @@ public final class AstraRenderer {
 
         int baseLod = Math.min(2, Math.max(0, engine.hyperOptTech.getRecommendedLod() + forcedLodOffset));
 
-        // Draw Floor + Hero + Satellites first
+        // Draw Floor + Hero + Satellites
         for (int i = 0; i < entityCount; i++) {
             Entity e = entities.get(i);
             if (!e.visible || e.isDynamicSpawn) continue;
-            int lod = e.isSatellite ? Math.min(2, baseLod + 1) : baseLod;
-            Mesh mesh = meshBank[Math.max(0, Math.min(6, e.meshType))][lod];
-            if (mesh == null) continue;
+            if (!e.isFloor && !engine.hyperOptTech.isSphereInFrustum(e.position.x, e.position.y, e.position.z, e.getApproxWorldRadius() * 1.4f)) {
+                culled++;
+                continue;
+            }
 
-            Mat4.multiply(engine.camera.viewProjMatrix, e.modelMatrix, mvpMatrix);
-            pbrShader.setMat4("u_MVP", mvpMatrix);
-            pbrShader.setMat4("u_Model", e.modelMatrix);
-            bindMaterialUniforms(e.material);
-            pbrShader.setInt("u_CurrentEntityId", e.isFloor ? -100 : e.id);
-            mesh.drawTriangles();
-            lastDrawCalls++;
-            lastTriangles += mesh.triangleCount;
+            boolean isHero = (e == engine.heroEntity);
+            if (isHero && isV3) {
+                pbrShader.setFloat("u_AnimWaveAmp", engine.animController.gpuWaveAmp);
+                pbrShader.setFloat("u_AnimWavePhase", engine.animController.gpuWavePhase);
+            } else {
+                pbrShader.setFloat("u_AnimWaveAmp", 0f);
+            }
+            pbrShader.setInt("u_UseAlbedoMap", (isHero && texActive) ? 1 : 0);
+
+            if (e.meshType == MeshFactory.MESH_CUSTOM_MODEL) GLES30.glDisable(GLES30.GL_CULL_FACE);
+
+            int lod = e.isSatellite ? Math.min(2, baseLod + 1) : baseLod;
+            Mesh mesh = resolveEntityMesh(e, lod);
+            if (mesh != null) {
+                Mat4.multiply(engine.camera.viewProjMatrix, e.modelMatrix, mvpMatrix);
+                pbrShader.setMat4("u_MVP", mvpMatrix);
+                pbrShader.setMat4("u_Model", e.modelMatrix);
+                bindMaterialUniforms(e.material);
+                pbrShader.setInt("u_CurrentEntityId", e.isFloor ? -100 : e.id);
+                mesh.drawTriangles();
+                lastDrawCalls++;
+                lastTriangles += mesh.triangleCount;
+            }
+            if (e.meshType == MeshFactory.MESH_CUSTOM_MODEL) GLES30.glEnable(GLES30.GL_CULL_FACE);
         }
 
-        // VAO-Batched Pass for Spawned Dynamic Physics Bodies (binds each shape VAO only ONCE!)
+        pbrShader.setFloat("u_AnimWaveAmp", 0f);
+        pbrShader.setInt("u_UseAlbedoMap", 0);
+
+        // VAO-Batched Pass for Spawned Dynamic Physics Bodies + Frustum Culling
         int spawnLod = (entityCount > 18 || engine.hyperOptTech.isEnabled()) ? 2 : Math.min(2, baseLod + 1);
         for (int shape = 0; shape <= 5; shape++) {
             Mesh batchMesh = null;
             for (int i = 0; i < entityCount; i++) {
                 Entity e = entities.get(i);
                 if (!e.visible || !e.isDynamicSpawn || e.meshType != shape) continue;
+                if (!engine.hyperOptTech.isSphereInFrustum(e.position.x, e.position.y, e.position.z, e.getApproxWorldRadius() * 1.25f)) {
+                    culled++;
+                    continue;
+                }
                 if (batchMesh == null) {
                     batchMesh = meshBank[shape][spawnLod];
                     batchMesh.bindTrianglesVAO();
@@ -216,6 +293,37 @@ public final class AstraRenderer {
                 lastTriangles += batchMesh.triangleCount;
             }
         }
+
+        // Moving Background Traffic, Sky-Trains & Flying Drones Pass + Frustum Culling
+        List<BackgroundTrafficManager.MovingActor> bgActors = engine.trafficManager.actors;
+        int bgCount = bgActors.size();
+        if (bgCount > 0) {
+            int bgLod = engine.hyperOptTech.isEnabled() ? 2 : Math.min(2, baseLod + 1);
+            for (int shape = 0; shape <= 5; shape++) {
+                Mesh bgMesh = null;
+                for (int i = 0; i < bgCount; i++) {
+                    BackgroundTrafficManager.MovingActor a = bgActors.get(i);
+                    if (a.meshType != shape) continue;
+                    if (!engine.hyperOptTech.isSphereInFrustum(a.position.x, a.position.y, a.position.z, 1.35f)) {
+                        culled++;
+                        continue;
+                    }
+                    if (bgMesh == null) {
+                        bgMesh = meshBank[shape][bgLod];
+                        bgMesh.bindTrianglesVAO();
+                    }
+                    Mat4.multiply(engine.camera.viewProjMatrix, a.modelMatrix, mvpMatrix);
+                    pbrShader.setMat4("u_MVP", mvpMatrix);
+                    pbrShader.setMat4("u_Model", a.modelMatrix);
+                    bindMaterialUniforms(a.material);
+                    pbrShader.setInt("u_CurrentEntityId", -300 - i);
+                    bgMesh.drawBoundTriangles();
+                    lastDrawCalls++;
+                    lastTriangles += bgMesh.triangleCount;
+                }
+            }
+        }
+        engine.hyperOptTech.culledObjects = culled;
         GLES30.glBindVertexArray(0);
 
         // 1C. Realistic 3D Gerstner Wave Water Surface Pass
@@ -260,7 +368,7 @@ public final class AstraRenderer {
                 Mat4.multiply(engine.camera.viewProjMatrix, e.modelMatrix, mvpMatrix);
                 wireShader.setMat4("u_MVP", mvpMatrix);
                 int lod = e.isDynamicSpawn ? 2 : baseLod;
-                Mesh mesh = meshBank[Math.max(0, Math.min(6, e.meshType))][lod];
+                Mesh mesh = resolveEntityMesh(e, lod);
                 if (mesh != null) {
                     mesh.drawWireframe();
                     lastDrawCalls++;
@@ -269,21 +377,33 @@ public final class AstraRenderer {
             GLES30.glDisable(GLES30.GL_BLEND);
         }
 
-        // Pass 2: Fullscreen HyperOpt™ Contrast Adaptive Sharpening (CAS) + ACES Filmic Upscale
+        // Pass 2: Fullscreen AstraSR™ (DLSS Analogue) + ChronoFrame™ (Frame Generation) + ACES Upscale
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);
         GLES30.glViewport(0, 0, surfaceWidth, surfaceHeight);
         GLES30.glDisable(GLES30.GL_DEPTH_TEST);
 
         postCasShader.use();
-        sceneFbo.bindColorTexture(0);
+        currFbo.bindColorTexture(0);
         postCasShader.setInt("u_SceneTex", 0);
+        if (hasHistory) prevFbo.bindColorTexture(1);
+        else currFbo.bindColorTexture(1);
+        postCasShader.setInt("u_HistoryTex", 1);
+
+        int chronoMult = engine.chronoFrameTech.getMultiplier(isV3);
         postCasShader.setVec2("u_TexelSize", 1.0f / fboW, 1.0f / fboH);
         postCasShader.setFloat("u_Sharpness", engine.hyperOptTech.getCasSharpness());
+        postCasShader.setFloat("u_TemporalBlend", hasHistory ? engine.astraSRTech.getTemporalBlend(isV3) : 0f);
+        postCasShader.setInt("u_ChronoEnabled", (hasHistory && chronoMult > 1) ? 1 : 0);
+        postCasShader.setVec2("u_MotionVec", engine.chronoFrameTech.motionVecX, engine.chronoFrameTech.motionVecY);
+        postCasShader.setFloat("u_SubFrameAlpha", chronoMult > 1 ? 0.5f : 0f);
 
         GLES30.glBindVertexArray(fullscreenVaoId);
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3);
         GLES30.glBindVertexArray(0);
         lastDrawCalls++;
+
+        pingFlip = !pingFlip;
+        hasHistory = true;
     }
 
     private void bindMaterialUniforms(Material mat) {

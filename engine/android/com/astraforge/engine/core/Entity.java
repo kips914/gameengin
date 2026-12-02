@@ -56,9 +56,14 @@ public final class Entity {
     public float getBoundingRadius() {
         if (rigidBody != null) return rigidBody.boundingRadius;
         float maxScale = Math.max(scale.x, Math.max(scale.y, scale.z));
+        if (meshType == MeshFactory.MESH_CUSTOM_MODEL) return 0.95f * maxScale;
         if (meshType == MeshFactory.MESH_CUBE) return 0.68f * maxScale;
         if (meshType == MeshFactory.MESH_TORUS) return 0.72f * maxScale;
         if (meshType == MeshFactory.MESH_CAPSULE) return 0.75f * maxScale;
         return 0.62f * maxScale;
+    }
+
+    public float getApproxWorldRadius() {
+        return getBoundingRadius();
     }
 }

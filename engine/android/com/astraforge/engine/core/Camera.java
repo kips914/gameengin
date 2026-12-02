@@ -9,7 +9,7 @@ import com.astraforge.engine.math.Vec3;
 public final class Camera {
     public float fovYDeg = 48.0f;
     public float nearPlane = 0.12f;
-    public float farPlane = 45.0f;
+    public float farPlane = 150.0f;
     public float aspect = 1.0f;
 
     public float yawRad = 0.48f;
@@ -27,7 +27,7 @@ public final class Camera {
 
     public void updateMatrices() {
         pitchRad = Math.max(-0.18f, Math.min(1.42f, pitchRad));
-        distance = Math.max(1.80f, Math.min(13.5f, distance));
+        distance = Math.max(1.80f, Math.min(24.0f, distance));
 
         float cosP = (float) Math.cos(pitchRad);
         position.set(

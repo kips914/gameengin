@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>AstraForge 3D — HTML5 Engine SDK (v2.1.0 ⇄ v3.0.0)</title>
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #070b14; overflow: hidden; }
+    #viewport { width: 100vw; height: 100vh; position: relative; }
+  </style>
+</head>
+<body>
+  <div id="viewport"></div>
+  <script type="module">
+    import { mountAstraSandbox } from '../web/index.js';
+    // One-line HTML5 Unified Engine mount with built-in v2.1.0 ⇄ v3.0.0 switcher,
+    // AstraSR™ (DLSS analogue), ChronoFrame™ Frame Gen, 8K Textures, OBJ/FBX/JSON & 3D Audio!
+    window.astraEngine = mountAstraSandbox('#viewport');
+  </script>
+</body>
+</html>

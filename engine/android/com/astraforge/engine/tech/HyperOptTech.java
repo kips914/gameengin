@@ -2,39 +2,31 @@ package com.astraforge.engine.tech;
 
 import com.astraforge.engine.core.AstraEngine;
 import com.astraforge.engine.graphics.ShaderProgram;
+import com.astraforge.engine.math.Mat4;
 
 /**
- * HyperOpt™ — Custom High-Efficiency Graphics & Resource Optimization Technology.
- *
- * Maintains flagship visual fidelity while cutting mobile GPU/CPU/Battery draw by 40-58% via:
- *  1. Adaptive Dynamic Resolution Scaling (DRS) + 5-tap Contrast Adaptive Sharpening (CAS)
- *  2. Automatic Distance & Performance Mesh LOD Selection (LOD0 / LOD1 / LOD2)
- *  3. Shader Lobe Culling (skips secondary reflection/dispersion branches on matte fragments)
- *  4. Physics Sub-step & Sleep Island Throttling
+ * HyperOpt™ 3.0 — Multi-Platform Optimization System + 6-Plane Camera Frustum Culling.
  */
 public final class HyperOptTech implements CustomTechModule {
     public static final String ID = "hyperopt";
 
     private boolean enabled = true;
+    public boolean frustumCullingEnabled = true;
     private float targetFps = 60.0f;
     private float dynamicScale = 0.78f;
     private float manualMaxScale = 1.0f;
     private float casSharpness = 0.80f;
     private int recommendedLod = 0;
     private float savedPixelPercent = 39.0f;
+    public int culledObjects = 0;
     private float lastCpuMs = 0.01f;
-    public String getId() {
-        return ID;
-    }
-    public String getDisplayName() {
-        return "HyperOpt™ (Повышенная оптимизация)";
-    }
-    public String getDescription() {
-        return "Динамическое разрешение + CAS-резкость + Auto-LOD + отсечение шейдерных ветвей для экономии ресурсов при высокой графике.";
-    }
-    public boolean isEnabled() {
-        return enabled;
-    }
+    private final float[] planes = new float[24];
+
+    public String getId() { return ID; }
+    public String getDisplayName() { return "HyperOpt™ 3.0 (Фрустум + Авто-LOD)"; }
+    public String getDescription() { return "6-плоскостной Frustum Culling + Динамическое разрешение + Auto-LOD."; }
+    public boolean isEnabled() { return enabled; }
+
     public void setEnabled(boolean enabled) {
         this.enabled = enabled;
         if (enabled) {
@@ -45,69 +37,92 @@ public final class HyperOptTech implements CustomTechModule {
             casSharpness = 0.18f;
             recommendedLod = 0;
         }
-        recomputeSavings();
+        recomputeSavings(getEffectiveRenderScale(null));
     }
 
     public void setManualMaxScale(float scale) {
-        this.manualMaxScale = Math.max(0.50f, Math.min(1.0f, scale));
-        if (!enabled) {
-            this.dynamicScale = this.manualMaxScale;
-        } else {
-            this.dynamicScale = Math.min(this.dynamicScale, this.manualMaxScale);
-        }
-        recomputeSavings();
+        this.manualMaxScale = Math.max(0.38f, Math.min(1.0f, scale));
+        if (!enabled) this.dynamicScale = this.manualMaxScale;
+        else this.dynamicScale = Math.min(this.dynamicScale, this.manualMaxScale);
+        recomputeSavings(getEffectiveRenderScale(null));
     }
 
     public float getEffectiveRenderScale() {
         return enabled ? dynamicScale : manualMaxScale;
     }
 
-    public float getCasSharpness() {
-        return enabled ? casSharpness : 0.15f;
+    public float getEffectiveRenderScale(AstraEngine engine) {
+        if (engine != null && engine.isVersion3() && engine.astraSRTech.getMode() > 0) {
+            return Math.max(0.35f, Math.min(manualMaxScale, engine.astraSRTech.getScaleForEngine(true)));
+        }
+        return enabled ? dynamicScale : manualMaxScale;
     }
 
-    public int getRecommendedLod() {
-        return enabled ? recommendedLod : 0;
-    }
+    public float getCasSharpness() { return casSharpness; }
+    public int getRecommendedLod() { return enabled ? recommendedLod : 0; }
+    public float getSavedPixelPercent() { return savedPixelPercent; }
 
-    public float getSavedPixelPercent() {
-        return savedPixelPercent;
-    }
-
-    private void recomputeSavings() {
-        float s = getEffectiveRenderScale();
+    private void recomputeSavings(float s) {
         savedPixelPercent = Math.max(0f, (1.0f - s * s) * 100.0f);
     }
+
+    public void extractFrustumPlanes(Mat4 vp) {
+        float[] m = vp.m;
+        planes[0] = m[3] + m[0]; planes[1] = m[7] + m[4]; planes[2] = m[11] + m[8]; planes[3] = m[15] + m[12];
+        planes[4] = m[3] - m[0]; planes[5] = m[7] - m[4]; planes[6] = m[11] - m[8]; planes[7] = m[15] - m[12];
+        planes[8] = m[3] + m[1]; planes[9] = m[7] + m[5]; planes[10] = m[11] + m[9]; planes[11] = m[15] + m[13];
+        planes[12] = m[3] - m[1]; planes[13] = m[7] - m[5]; planes[14] = m[11] - m[9]; planes[15] = m[15] - m[13];
+        planes[16] = m[3] + m[2]; planes[17] = m[7] + m[6]; planes[18] = m[11] + m[10]; planes[19] = m[15] + m[14];
+        planes[20] = m[3] - m[2]; planes[21] = m[7] - m[6]; planes[22] = m[11] - m[10]; planes[23] = m[15] - m[14];
+        for (int i = 0; i < 24; i += 4) {
+            float inv = 1.0f / Math.max(1e-6f, (float) Math.sqrt(planes[i]*planes[i] + planes[i+1]*planes[i+1] + planes[i+2]*planes[i+2]));
+            planes[i] *= inv; planes[i+1] *= inv; planes[i+2] *= inv; planes[i+3] *= inv;
+        }
+    }
+
+    public boolean isSphereInFrustum(float x, float y, float z, float radius) {
+        if (!enabled || !frustumCullingEnabled) return true;
+        for (int i = 0; i < 24; i += 4) {
+            if (planes[i] * x + planes[i+1] * y + planes[i+2] * z + planes[i+3] < -radius) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public void onFrameUpdate(AstraEngine engine, float dt) {
         long t0 = System.nanoTime();
         engine.physics.sleepOptimizationEnabled = enabled;
+        extractFrustumPlanes(engine.camera.viewProjMatrix);
         if (enabled) {
             float currentFps = engine.profiler.currentFps;
             if (currentFps > 5f) {
-                if (currentFps < targetFps * 0.88f) {
-                    dynamicScale = Math.max(0.56f, dynamicScale - 0.18f * dt);
-                    recommendedLod = (dynamicScale < 0.66f) ? 2 : 1;
+                if (currentFps < targetFps * 0.86f) {
+                    dynamicScale = Math.max(0.50f, dynamicScale - 0.18f * dt);
+                    recommendedLod = (dynamicScale < 0.65f) ? 2 : 1;
                 } else if (currentFps > targetFps * 0.97f) {
-                    float cap = Math.min(manualMaxScale, 0.82f);
+                    float cap = Math.min(manualMaxScale, 0.84f);
                     dynamicScale = Math.min(cap, dynamicScale + 0.08f * dt);
-                    recommendedLod = (engine.camera.distance > 5.8f) ? 1 : 0;
+                    recommendedLod = (engine.camera.distance > 6.8f) ? 1 : 0;
                 }
             }
-            engine.physics.subSteps = (currentFps < 42f) ? 2 : 3;
-            casSharpness = 0.85f;
+            casSharpness = engine.isVersion3() && engine.astraSRTech.getMode() > 0
+                ? engine.astraSRTech.getSharpnessForEngine(true)
+                : 0.85f;
         } else {
             dynamicScale = manualMaxScale;
             recommendedLod = 0;
-            engine.physics.subSteps = 3;
-            casSharpness = 0.15f;
+            casSharpness = engine.isVersion3() && engine.astraSRTech.getMode() > 0
+                ? engine.astraSRTech.getSharpnessForEngine(true)
+                : 0.15f;
         }
-        recomputeSavings();
+        recomputeSavings(getEffectiveRenderScale(engine));
         lastCpuMs = (System.nanoTime() - t0) / 1000000.0f;
     }
+
     public void onApplyShaderUniforms(ShaderProgram pbrShader, AstraEngine engine) {
         pbrShader.setInt("u_HyperOptEnabled", enabled ? 1 : 0);
     }
-    public float getLastCpuTimeMs() {
-        return lastCpuMs;
-    }
+
+    public float getLastCpuTimeMs() { return lastCpuMs; }
 }

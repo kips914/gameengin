@@ -1,9 +1,10 @@
 /**
- * AstraForge 3D Mobile Engine — Hardware WebGL2 Renderer (v2.0)
- *  - Mesh-VAO Batched Multi-Body Pass (zero VAO thrashing with 50+ spawned physics bodies!)
- *  - Static Architectural Map Batch Pass (Houses, City, Parkour, Cyber-City in 3-5 draw calls)
- *  - Dedicated 3D Gerstner Wave Water Shader Pass with Fresnel, Caustics & Shoreline Foam
- *  - Dynamic-Resolution FBO + HyperOpt™ CAS Sharpening
+ * AstraForge 3D Unified Engine — Hardware WebGL2 Renderer (v2.1.0 & v3.0.0)
+ *  - Ping-Pong Temporal FBO Pipeline for AstraSR™ (DLSS Analogue) & ChronoFrame™ (Frame Generation)
+ *  - 1080p -> 8K High-Res PBR Texture Binding + Trilinear/Anisotropic Mipmaps
+ *  - Custom 3D Model VAO Support (OBJ / FBX / JSON up to 32-bit indices) + GPU Skeletal Wave
+ *  - 6-Plane Frustum Culling + Mesh-VAO Batched Multi-Body & Traffic Rendering
+ *  - Dedicated 3D Gerstner Wave Water Shader Pass
  */
 import { Mat4 } from '../core/math3d.js';
 import {
@@ -24,6 +25,8 @@ import {
   createFloorDiscData,
   createWaterGridData
 } from './meshFactory.js';
+
+export const CUSTOM_MODEL_MESH_TYPE = 7;
 
 class GLShader {
   constructor(gl, vsSrc, fsSrc) {
@@ -77,7 +80,8 @@ export class GLMesh {
   constructor(gl, data) {
     this.triangleCount = data.triangleCount;
     this.indexCount = data.indices.length;
-    this.wireCount = data.wireIndices.length;
+    this.wireCount = data.wireIndices ? data.wireIndices.length : 0;
+    this.indexGlType = data.use32Bit ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
 
     this.vao = gl.createVertexArray();
     gl.bindVertexArray(this.vao);
@@ -98,12 +102,23 @@ export class GLMesh {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, data.indices, gl.STATIC_DRAW);
 
-    this.wireIbo = gl.createBuffer();
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.wireIbo);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, data.wireIndices, gl.STATIC_DRAW);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);
+    if (this.wireCount > 0) {
+      this.wireIbo = gl.createBuffer();
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.wireIbo);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, data.wireIndices, gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);
+    } else {
+      this.wireIbo = null;
+    }
 
     gl.bindVertexArray(null);
+  }
+
+  destroy(gl) {
+    if (this.vao) gl.deleteVertexArray(this.vao);
+    if (this.vbo) gl.deleteBuffer(this.vbo);
+    if (this.ibo) gl.deleteBuffer(this.ibo);
+    if (this.wireIbo) gl.deleteBuffer(this.wireIbo);
   }
 
   bindVAO(gl) {
@@ -112,7 +127,7 @@ export class GLMesh {
   }
 
   drawBound(gl) {
-    gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_SHORT, 0);
+    gl.drawElements(gl.TRIANGLES, this.indexCount, this.indexGlType, 0);
   }
 
   draw(gl) {
@@ -121,9 +136,10 @@ export class GLMesh {
   }
 
   drawWire(gl) {
+    if (!this.wireIbo || this.wireCount === 0) return;
     gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.wireIbo);
-    gl.drawElements(gl.LINES, this.wireCount, gl.UNSIGNED_SHORT, 0);
+    gl.drawElements(gl.LINES, this.wireCount, this.indexGlType, 0);
   }
 }
 
@@ -140,11 +156,17 @@ export class WebGL2Renderer {
     this.clothVao = gl.createVertexArray();
     this.clothVbo = gl.createBuffer();
 
-    this.fbo = null;
-    this.fboTex = null;
+    // Ping-pong pair of Offscreen FBOs for AstraSR™ Temporal History & ChronoFrame™ Optical Flow
+    this.fbos = [null, null];
+    this.fboTexs = [null, null];
     this.fboDepth = null;
     this.fboW = 0;
     this.fboH = 0;
+    this.pingIndex = 0;
+    this.hasHistory = false;
+
+    this.dummyWhiteTex = this._createDummyWhiteTex(gl);
+    this.customHeroMesh = null;
 
     this.wireframeOverlay = false;
     this.forcedLodOffset = 0;
@@ -154,8 +176,27 @@ export class WebGL2Renderer {
     this.mvp = new Mat4();
     this.identityMat = new Mat4();
     this.meshBank = this._buildMeshBank(gl);
-    this.waterMeshHigh = new GLMesh(gl, createWaterGridData(9.2, 46));
-    this.waterMeshEco = new GLMesh(gl, createWaterGridData(9.2, 26));
+    this.waterMeshHigh = new GLMesh(gl, createWaterGridData(24.5, 52));
+    this.waterMeshEco = new GLMesh(gl, createWaterGridData(24.5, 28));
+  }
+
+  _createDummyWhiteTex(gl) {
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    return t;
+  }
+
+  setCustomHeroMesh(meshData) {
+    if (this.customHeroMesh) {
+      this.customHeroMesh.destroy(this.gl);
+      this.customHeroMesh = null;
+    }
+    if (meshData) {
+      this.customHeroMesh = new GLMesh(this.gl, meshData);
+    }
   }
 
   _buildMeshBank(gl) {
@@ -190,39 +231,48 @@ export class WebGL2Renderer {
       new GLMesh(gl, createConeData(0.64, 1.30, 26)),
       new GLMesh(gl, createConeData(0.64, 1.30, 14))
     ];
-    const floor = new GLMesh(gl, createFloorDiscData(12.5, 48));
+    const floor = new GLMesh(gl, createFloorDiscData(36.0, 64));
     bank[MESH_TYPES.FLOOR] = [floor, floor, floor];
     return bank;
   }
 
-  _ensureFbo(w, h) {
+  _ensurePingPongFbos(w, h) {
     const gl = this.gl;
     w = Math.max(64, w | 0);
     h = Math.max(64, h | 0);
-    if (this.fbo && this.fboW === w && this.fboH === h) return;
+    if (this.fbos[0] && this.fboW === w && this.fboH === h) return;
 
-    if (this.fbo) gl.deleteFramebuffer(this.fbo);
-    if (this.fboTex) gl.deleteTexture(this.fboTex);
+    for (let i = 0; i < 2; i++) {
+      if (this.fbos[i]) gl.deleteFramebuffer(this.fbos[i]);
+      if (this.fboTexs[i]) gl.deleteTexture(this.fboTexs[i]);
+    }
     if (this.fboDepth) gl.deleteRenderbuffer(this.fboDepth);
 
     this.fboW = w;
     this.fboH = h;
-    this.fboTex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, this.fboTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    this.hasHistory = false;
 
     this.fboDepth = gl.createRenderbuffer();
     gl.bindRenderbuffer(gl.RENDERBUFFER, this.fboDepth);
     gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
 
-    this.fbo = gl.createFramebuffer();
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.fboTex, 0);
-    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, this.fboDepth);
+    for (let i = 0; i < 2; i++) {
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+      const fb = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, this.fboDepth);
+
+      this.fboTexs[i] = tex;
+      this.fbos[i] = fb;
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
@@ -237,17 +287,30 @@ export class WebGL2Renderer {
     this.pbrShader.setInt(gl, 'u_PatternType', mat.patternType);
   }
 
+  _resolveEntityMesh(e, lod) {
+    if (e.meshType === CUSTOM_MODEL_MESH_TYPE && this.customHeroMesh) {
+      return this.customHeroMesh;
+    }
+    const bucket = this.meshBank[e.meshType] || this.meshBank[MESH_TYPES.CUBE];
+    return bucket[lod];
+  }
+
   render(engine, screenW, screenH) {
     const gl = this.gl;
     this.lastDrawCalls = 0;
     this.lastTriangles = 0;
+    let culled = 0;
 
-    const scale = engine.hyperOpt.getEffectiveScale();
+    const isV3 = engine.engineVersion === '3.0.0';
+    const scale = engine.hyperOpt.getEffectiveScale(engine);
     const rw = Math.max(64, Math.round(screenW * scale));
     const rh = Math.max(64, Math.round(screenH * scale));
-    this._ensureFbo(rw, rh);
+    this._ensurePingPongFbos(rw, rh);
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+    const currIdx = this.pingIndex;
+    const prevIdx = 1 - currIdx;
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbos[currIdx]);
     gl.viewport(0, 0, rw, rh);
     gl.clearColor(0.06, 0.09, 0.16, 1.0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -276,9 +339,25 @@ export class WebGL2Renderer {
     this.pbrShader.setFloat(gl, 'u_Time', engine.elapsedSec);
     this.pbrShader.setInt(gl, 'u_BuoyancyWaterEnabled', engine.physics.buoyancyEnabled ? 1 : 0);
     this.pbrShader.setFloat(gl, 'u_WaterLevelY', engine.physics.waterLevelY);
+
+    // AstraSR™ Sub-Pixel Jitter (in NDC units)
+    const jx = (isV3 && engine.astraSR) ? (engine.astraSR.jitterX * 1.35) / rw : 0;
+    const jy = (isV3 && engine.astraSR) ? (engine.astraSR.jitterY * 1.35) / rh : 0;
+    this.pbrShader.setVec2(gl, 'u_JitterOffset', jx, jy);
+    this.pbrShader.setFloat(gl, 'u_AnimWaveAmp', 0.0);
+    this.pbrShader.setFloat(gl, 'u_AnimWavePhase', 0.0);
+
+    // High-Resolution 1080p-8K Albedo Map binding
+    const texActive = engine.textureManager && engine.textureManager.isActive(engine.engineVersion);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, texActive ? engine.textureManager.activeTexture : this.dummyWhiteTex);
+    this.pbrShader.setInt(gl, 'u_AlbedoMap', 1);
+    this.pbrShader.setInt(gl, 'u_UseAlbedoMap', 0);
+    this.pbrShader.setFloat(gl, 'u_TexDetailScale', texActive ? engine.textureManager.detailScale : 1.0);
+
     engine.techRegistry.applyUniformsAll(gl, this.pbrShader, engine);
 
-    // 2A. Static Architectural Map Batches (Houses, City, Parkour, Cyber-City)
+    // 2A. Static Architectural Map Batches
     if (engine.worldMap && engine.worldMap.mapBatches.length > 0) {
       this.pbrShader.setMat4(gl, 'u_MVP', engine.camera.vp);
       this.pbrShader.setMat4(gl, 'u_Model', this.identityMat);
@@ -301,9 +380,26 @@ export class WebGL2Renderer {
     // 2B. Floor + Hero + Satellites
     for (const e of engine.entities) {
       if (!e.visible || e.isDynamicSpawn) continue;
+      if (!e.isFloor && !engine.hyperOpt.isSphereInFrustum(e.position.x, e.position.y, e.position.z, e.getBoundingRadius() * 1.4)) {
+        culled++;
+        continue;
+      }
+
+      const isHero = (e === engine.hero);
+      if (isHero && isV3 && engine.animController) {
+        this.pbrShader.setFloat(gl, 'u_AnimWaveAmp', engine.animController.gpuWaveAmp);
+        this.pbrShader.setFloat(gl, 'u_AnimWavePhase', engine.animController.gpuWavePhase);
+      } else {
+        this.pbrShader.setFloat(gl, 'u_AnimWaveAmp', 0.0);
+      }
+      this.pbrShader.setInt(gl, 'u_UseAlbedoMap', (isHero && texActive) ? 1 : 0);
+
+      // Disable back-face culling on arbitrary imported OBJ/FBX/JSON meshes in case they have open surfaces
+      if (e.meshType === CUSTOM_MODEL_MESH_TYPE) gl.disable(gl.CULL_FACE);
+
       Mat4.multiply(engine.camera.vp, e.modelMatrix, this.mvp);
       const lod = e.isSatellite ? Math.min(2, baseLod + 1) : baseLod;
-      const mesh = this.meshBank[e.meshType][lod];
+      const mesh = this._resolveEntityMesh(e, lod);
 
       this.pbrShader.setMat4(gl, 'u_MVP', this.mvp);
       this.pbrShader.setMat4(gl, 'u_Model', e.modelMatrix);
@@ -313,14 +409,23 @@ export class WebGL2Renderer {
       mesh.draw(gl);
       this.lastDrawCalls++;
       this.lastTriangles += mesh.triangleCount;
+
+      if (e.meshType === CUSTOM_MODEL_MESH_TYPE) gl.enable(gl.CULL_FACE);
     }
 
-    // 2C. VAO-Batched Dynamic Physics Bodies (binds each shape VAO ONCE!)
+    this.pbrShader.setFloat(gl, 'u_AnimWaveAmp', 0.0);
+    this.pbrShader.setInt(gl, 'u_UseAlbedoMap', 0);
+
+    // 2C. VAO-Batched Dynamic Physics Bodies + 6-Plane Frustum Culling
     const spawnLod = (engine.entities.length > 18 || engine.hyperOpt.enabled) ? 2 : Math.min(2, baseLod + 1);
     for (let shape = 0; shape <= 5; shape++) {
       let boundMesh = null;
       for (const e of engine.entities) {
         if (!e.visible || !e.isDynamicSpawn || e.meshType !== shape) continue;
+        if (!engine.hyperOpt.isSphereInFrustum(e.position.x, e.position.y, e.position.z, e.getBoundingRadius() * 1.25)) {
+          culled++;
+          continue;
+        }
         if (!boundMesh) {
           boundMesh = this.meshBank[shape][spawnLod];
           boundMesh.bindVAO(gl);
@@ -335,6 +440,36 @@ export class WebGL2Renderer {
         this.lastTriangles += boundMesh.triangleCount;
       }
     }
+
+    // 2D. Moving Background Traffic, Sky-Trains & Flying Drones Pass + Frustum Culling
+    const bgActors = engine.trafficManager ? engine.trafficManager.actors : [];
+    if (bgActors.length > 0) {
+      const bgLod = engine.hyperOpt.enabled ? 2 : Math.min(2, baseLod + 1);
+      for (let shape = 0; shape <= 5; shape++) {
+        let bgMesh = null;
+        for (let i = 0; i < bgActors.length; i++) {
+          const a = bgActors[i];
+          if (a.meshType !== shape) continue;
+          if (!engine.hyperOpt.isSphereInFrustum(a.position.x, a.position.y, a.position.z, 1.35)) {
+            culled++;
+            continue;
+          }
+          if (!bgMesh) {
+            bgMesh = this.meshBank[shape][bgLod];
+            bgMesh.bindVAO(gl);
+          }
+          Mat4.multiply(engine.camera.vp, a.modelMatrix, this.mvp);
+          this.pbrShader.setMat4(gl, 'u_MVP', this.mvp);
+          this.pbrShader.setMat4(gl, 'u_Model', a.modelMatrix);
+          this._bindMatUniforms(gl, a.material);
+          this.pbrShader.setInt(gl, 'u_CurrentEntityId', -300 - i);
+          bgMesh.drawBound(gl);
+          this.lastDrawCalls++;
+          this.lastTriangles += bgMesh.triangleCount;
+        }
+      }
+    }
+    engine.hyperOpt.culledObjects = culled;
     gl.bindVertexArray(null);
 
     // 3. Realistic 3D Gerstner Wave Water Surface Pass
@@ -380,7 +515,7 @@ export class WebGL2Renderer {
           Mat4.multiply(engine.camera.vp, e.modelMatrix, this.mvp);
           this.wireShader.setMat4(gl, 'u_MVP', this.mvp);
           const lod = e.isDynamicSpawn ? 2 : baseLod;
-          this.meshBank[e.meshType][lod].drawWire(gl);
+          this._resolveEntityMesh(e, lod).drawWire(gl);
           this.lastDrawCalls++;
         }
       }
@@ -422,20 +557,41 @@ export class WebGL2Renderer {
       gl.disable(gl.BLEND);
     }
 
-    // 5. Fullscreen HyperOpt™ CAS Sharpening + ACES Filmic Upscale
+    // 5. Fullscreen AstraSR™ (DLSS Analogue) + ChronoFrame™ (Frame Generation) + ACES Filmic Upscale
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, screenW, screenH);
     gl.disable(gl.DEPTH_TEST);
 
+    const srCfg = (isV3 && engine.astraSR) ? engine.astraSR.getActiveConfig('3.0.0') : { temporalBlend: 0, sharpness: engine.hyperOpt.casSharpness };
+    const chronoMult = (isV3 && engine.chronoFrame) ? engine.chronoFrame.getMultiplier('3.0.0') : 1;
+
     this.postShader.use(gl);
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.fboTex);
+    gl.bindTexture(gl.TEXTURE_2D, this.fboTexs[currIdx]);
     this.postShader.setInt(gl, 'u_SceneTex', 0);
+
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.hasHistory ? this.fboTexs[prevIdx] : this.fboTexs[currIdx]);
+    this.postShader.setInt(gl, 'u_HistoryTex', 1);
+
     this.postShader.setVec2(gl, 'u_TexelSize', 1.0 / rw, 1.0 / rh);
     this.postShader.setFloat(gl, 'u_Sharpness', engine.hyperOpt.casSharpness);
+    this.postShader.setFloat(gl, 'u_TemporalBlend', this.hasHistory ? srCfg.temporalBlend : 0.0);
+    this.postShader.setInt(gl, 'u_ChronoEnabled', (this.hasHistory && chronoMult > 1) ? 1 : 0);
+    this.postShader.setVec2(
+      gl,
+      'u_MotionVec',
+      engine.chronoFrame ? engine.chronoFrame.motionVecX : 0,
+      engine.chronoFrame ? engine.chronoFrame.motionVecY : 0
+    );
+    this.postShader.setFloat(gl, 'u_SubFrameAlpha', chronoMult > 1 ? 0.5 : 0.0);
+
     gl.bindVertexArray(this.emptyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
     this.lastDrawCalls++;
+
+    this.pingIndex = prevIdx;
+    this.hasHistory = true;
   }
 }

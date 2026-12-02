@@ -1,5 +1,7 @@
 /**
- * AstraForge 3D Mobile Engine — PBR, LiteRay™ & Architectural Map Material Presets (v2.0)
+ * AstraForge 3D Mobile Engine — Distinct PBR, LiteRay™ & Architectural Material Presets (v2.1)
+ * Only Mirror is a 100% Chrome Mirror; Gold, Glass, Ruby, Marble, Matte Ceramic, Carbon-Neon & Hologram
+ * each have unique physical roughness, metallic, normal micro-structure, and refraction/emission!
  */
 
 export const PATTERNS = {
@@ -12,7 +14,8 @@ export const PATTERNS = {
   GRASS_PATH: 6,
   CITY_ROAD: 7,
   BUILDING_WINDOWS: 8,
-  CYBER_WINDOWS: 9
+  CYBER_WINDOWS: 9,
+  MATTE_CERAMIC: 10
 };
 
 export const MATERIAL_PRESETS = [
@@ -24,91 +27,91 @@ export const MATERIAL_PRESETS = [
     roughness: 0.015,
     transmission: 0.0,
     ior: 1.5,
-    clearcoat: 1.0,
+    clearcoat: 0.4,
     emissive: [0, 0, 0],
     patternType: PATTERNS.SOLID
   },
   {
     key: 'gold',
-    name: 'Золото',
-    albedo: [1.00, 0.78, 0.32],
+    name: 'Золото (Шлиф.)',
+    albedo: [1.00, 0.71, 0.20],
     metallic: 1.0,
-    roughness: 0.11,
+    roughness: 0.34,
     transmission: 0.0,
     ior: 1.5,
-    clearcoat: 0.2,
+    clearcoat: 0.0,
     emissive: [0, 0, 0],
     patternType: PATTERNS.BRUSHED_METAL
   },
   {
     key: 'glass',
     name: 'Стекло',
-    albedo: [0.86, 0.96, 1.00],
+    albedo: [0.74, 0.94, 1.00],
     metallic: 0.0,
-    roughness: 0.02,
-    transmission: 0.92,
-    ior: 1.52,
-    clearcoat: 1.0,
+    roughness: 0.03,
+    transmission: 0.96,
+    ior: 1.54,
+    clearcoat: 0.35,
     emissive: [0, 0, 0],
     patternType: PATTERNS.SOLID
   },
   {
     key: 'ruby',
-    name: 'Рубин-Хром',
-    albedo: [0.95, 0.14, 0.28],
-    metallic: 0.92,
-    roughness: 0.08,
+    name: 'Рубин',
+    albedo: [0.82, 0.06, 0.16],
+    metallic: 0.38,
+    roughness: 0.44,
     transmission: 0.0,
     ior: 1.5,
-    clearcoat: 0.8,
+    clearcoat: 0.28,
     emissive: [0, 0, 0],
     patternType: PATTERNS.SOLID
   },
   {
     key: 'marble',
     name: 'Мрамор',
-    albedo: [0.93, 0.92, 0.90],
-    metallic: 0.02,
-    roughness: 0.12,
+    albedo: [0.93, 0.91, 0.87],
+    metallic: 0.0,
+    roughness: 0.56,
     transmission: 0.0,
     ior: 1.5,
-    clearcoat: 0.85,
+    clearcoat: 0.08,
     emissive: [0, 0, 0],
     patternType: PATTERNS.MARBLE
   },
   {
     key: 'ceramic',
-    name: 'Керамика',
-    albedo: [0.18, 0.56, 0.92],
+    name: 'Керамика (Мат)',
+    albedo: [0.16, 0.48, 0.86],
     metallic: 0.0,
-    roughness: 0.28,
+    roughness: 0.80,
     transmission: 0.0,
     ior: 1.5,
-    clearcoat: 0.65,
+    clearcoat: 0.0,
     emissive: [0, 0, 0],
-    patternType: PATTERNS.SOLID
+    patternType: PATTERNS.MATTE_CERAMIC
   },
   {
     key: 'neon',
-    name: 'Неон',
-    albedo: [0.08, 0.95, 0.82],
-    metallic: 0.35,
-    roughness: 0.18,
+    name: 'Карбон-Неон',
+    albedo: [0.06, 0.08, 0.11],
+    metallic: 0.12,
+    roughness: 0.76,
     transmission: 0.0,
     ior: 1.5,
-    clearcoat: 0.4,
-    emissive: [0.15, 1.35, 1.15],
+    clearcoat: 0.0,
+    emissive: [0, 0, 0],
     patternType: PATTERNS.CARBON_GRID
   },
   {
     key: 'hologram',
     name: 'Голограмма',
-    albedo: [0.82, 0.75, 1.00],
-    metallic: 0.88,
-    roughness: 0.06,
+    albedo: [0.20, 0.82, 1.00],
+    metallic: 0.22,
+    roughness: 0.44,
     transmission: 0.0,
     ior: 1.5,
-    clearcoat: 0.9,
+    clearcoat: 0.0,
     emissive: [0, 0, 0],
     patternType: PATTERNS.IRIDESCENT
   }

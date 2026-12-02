@@ -15,6 +15,7 @@ public final class MeshFactory {
     public static final int MESH_CAPSULE = 4;
     public static final int MESH_CONE = 5;
     public static final int MESH_FLOOR = 6;
+    public static final int MESH_CUSTOM_MODEL = 7;
 
     /**
      * Reusable Static Geometry Batcher: lets WorldMapManager combine dozens of boxes,

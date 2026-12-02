@@ -1,0 +1,122 @@
+package com.astraforge.sdk;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Pure Cross-Platform Java SDK (Desktop JVM + Server + Android Headless) for AstraForge 3D (v2.1.0 ⇄ v3.0.0).
+ * Complements the OpenGL ES 3.0 Android Java Engine in engine/android/.
+ */
+public final class AstraForgeJavaSDK {
+    public static final String VERSION_2_1_0 = "2.1.0";
+    public static final String VERSION_3_0_0 = "3.0.0";
+
+    private static final float[] SR_SCALES = { 1.00f, 0.85f, 0.72f, 0.62f, 0.50f, 0.38f };
+    private static final int[] TEX_W = { 1920, 2560, 3840, 7680 };
+    private static final int[] TEX_H = { 1080, 1440, 2160, 4320 };
+
+    public static final class Body {
+        public final String name;
+        public float x, y, z;
+        public float vx, vy, vz;
+        public float wx, wy, wz = 14.0f;
+        public float massKg;
+        public float radius = 0.5f;
+
+        public Body(String name, float massKg, float x, float y, float z) {
+            this.name = name;
+            this.massKg = Math.max(0.05f, massKg);
+            this.x = x; this.y = y; this.z = z;
+        }
+    }
+
+    private String version = VERSION_3_0_0;
+    private boolean mobileProfile = false;
+    private int srMode = 2; // Quality (72%)
+    private int chronoMult = 2;
+    private int texTier = 3; // 8K
+    private boolean fluxPhys = true;
+    public float lastAeroDragN = 0f;
+    public final List<Body> bodies = new ArrayList<Body>();
+
+    public void setEngineVersion(String v) {
+        this.version = VERSION_2_1_0.equals(v) ? VERSION_2_1_0 : VERSION_3_0_0;
+        this.fluxPhys = VERSION_3_0_0.equals(this.version);
+    }
+
+    public void setDeviceProfile(boolean mobile) {
+        this.mobileProfile = mobile;
+        this.srMode = mobile ? 3 : 2;
+        this.texTier = mobile ? 1 : 3;
+    }
+
+    public void setChronoFrameMultiplier(int mult) {
+        this.chronoMult = Math.max(1, Math.min(3, mult));
+    }
+
+    public float getEffectiveRenderScale() {
+        if (VERSION_3_0_0.equals(version) && srMode > 0) return SR_SCALES[srMode];
+        return mobileProfile ? 0.78f : 1.00f;
+    }
+
+    public float getEffectiveFps(float nativeFps) {
+        return nativeFps * (VERSION_3_0_0.equals(version) ? chronoMult : 1);
+    }
+
+    public String getTextureTierSummary() {
+        int idx = VERSION_3_0_0.equals(version) ? texTier : 0;
+        return TEX_W[idx] + "x" + TEX_H[idx];
+    }
+
+    public void step(float dt) {
+        lastAeroDragN = 0f;
+        int sub = fluxPhys ? 2 : 1;
+        float h = dt / sub;
+        for (int s = 0; s < sub; s++) {
+            for (int i = 0; i < bodies.size(); i++) {
+                Body b = bodies.get(i);
+                float invM = 1.0f / b.massKg;
+                b.vy -= 9.81f * h;
+                if (fluxPhys) {
+                    float rvx = b.vx - 7.5f, rvy = b.vy, rvz = b.vz - 2.0f;
+                    float spd = (float) Math.sqrt(rvx * rvx + rvy * rvy + rvz * rvz);
+                    if (spd > 0.02f) {
+                        float area = 3.14159f * b.radius * b.radius;
+                        float kDrag = 0.5f * 1.225f * 0.47f * area;
+                        lastAeroDragN = Math.max(lastAeroDragN, kDrag * spd * spd);
+                        float dec = (float) Math.exp(-(kDrag * spd * invM) * h);
+                        b.vx = 7.5f + rvx * dec;
+                        b.vy = rvy * dec;
+                        b.vz = 2.0f + rvz * dec;
+                    }
+                }
+                b.x += b.vx * h;
+                b.y += b.vy * h;
+                b.z += b.vz * h;
+                if (b.y - b.radius < -1.25f) {
+                    b.y = -1.25f + b.radius;
+                    if (b.vy < 0f) b.vy = -b.vy * 0.56f;
+                }
+            }
+        }
+    }
+
+    public static void main(String[] args) {
+        AstraForgeJavaSDK sdk = new AstraForgeJavaSDK();
+        sdk.setChronoFrameMultiplier(3);
+        Body hero = new Body("Starship.obj", 2.5f, 0f, 3.0f, 0f);
+        sdk.bodies.add(hero);
+        for (int i = 0; i < 60; i++) sdk.step(1.0f / 60.0f);
+
+        System.out.println(String.format(Locale.US,
+            "[AstraForge Java SDK] v%s | Scale=%.2f | 60->%.0f FPS | Tex=%s | AeroDrag=%.3f N",
+            sdk.version, sdk.getEffectiveRenderScale(), sdk.getEffectiveFps(60f),
+            sdk.getTextureTierSummary(), sdk.lastAeroDragN
+        ));
+        sdk.setEngineVersion(VERSION_2_1_0);
+        System.out.println(String.format(Locale.US,
+            "[Unified Switch -> v2.1.0] FPS=%.0f", sdk.getEffectiveFps(60f)
+        ));
+    }
+}

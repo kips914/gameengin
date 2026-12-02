@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>AstraForge 3D v2.0 — Мобильный Игровой Движок и Встроенный Тест-Стенд</title>
+  <title>AstraForge 3D Unified Studio — Единое Приложение (v2.1.0 ⇄ v3.0.0 | Телефон и ПК)</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -11,26 +11,37 @@
     <div class="brand">
       <div class="brand-logo">AF</div>
       <div>
-        <h1>AstraForge 3D Mobile Engine v2.0</h1>
-        <p>LiteRay™ Лучи • HyperOpt™ Оптимизация • 3D Карты • Честная физика форм, веса и воды</p>
+        <h1 id="appTitle">AstraForge 3D Unified App — Движок v3.0.0</h1>
+        <p id="appSubtitle">FluxPhys™ • AstraSR™ (DLSS) • ChronoFrame™ (Кадры) • OBJ/FBX/JSON • 1080p–8K • 3D Звук</p>
+      </div>
+    </div>
+
+    <!-- ENGINE VERSION SWITCHER (2.1.0 <-> 3.0.0) + PLATFORM SWITCHER (PHONE <-> PC) -->
+    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+      <div class="version-switch" id="versionSwitch" title="Переключение версии ядра движка на лету">
+        <button class="ver-btn" data-ver="2.1.0">Ядро v2.1.0</button>
+        <button class="ver-btn active" data-ver="3.0.0">Ядро v3.0.0 🔥</button>
+      </div>
+
+      <div class="version-switch" id="platformSwitch" title="Адаптация управления и интерфейса под Телефон или ПК">
+        <button class="ver-btn" data-plat="mobile">📱 Телефон</button>
+        <button class="ver-btn active" data-plat="pc">🖥️ ПК (WASD)</button>
       </div>
     </div>
 
     <div class="telemetry-bar">
       <div class="fps-pill" id="fpsBadge">60 FPS</div>
-      <div class="metric-chip" id="msBadge">16.6 мс</div>
-      <div class="metric-chip" id="mapBadge">Карта: Студия</div>
-      <div class="metric-chip" id="weightBadge">Вес: 2.5 кг (Плавает)</div>
-      <div class="metric-chip" id="gpuSaveBadge">HyperOpt: -39% GPU</div>
-      <div class="metric-chip" id="physBadge">CPU Физ: 0.08 мс</div>
+      <div class="fg-pill" id="fgBadge">ChronoFrame: 120 FPS (2×)</div>
+      <div class="metric-chip" id="srBadge">AstraSR: Quality 67%</div>
+      <div class="metric-chip" id="physBadge">FluxPhys: 0.12 мс</div>
+      <div class="metric-chip" id="texBadge">Текстуры: 1080p</div>
     </div>
 
     <div class="downloads">
-      <button class="btn-accent" id="btnTopCenter" title="Мгновенно вернуть главный объект в середину сцены">🎯 В центр</button>
-      <button class="btn-outline" id="btnPhoneFrame" title="Переключить рамку смартфона">Режим смартфона</button>
-      <button class="btn-outline" id="btnExportJson">Экспорт JSON</button>
-      <a class="btn-accent" href="../AstraForge3D-Engine.zip" download>Скачать Движок (.ZIP)</a>
-      <a class="btn-emerald" href="../AstraForge3D-TestApp.apk" download>Скачать Тест (.APK)</a>
+      <button class="btn-accent" id="btnTopCenter" title="Вернуть объект в центр">🎯 В центр</button>
+      <button class="btn-outline" id="btnFullscreen" title="Полноэкранный режим ПК">⛶ Экран</button>
+      <a class="btn-accent" href="../AstraForge3D-Engine.zip" download>Скачать SDK (.ZIP)</a>
+      <a class="btn-emerald" href="../AstraForge3D-TestApp.apk" download>Единый .APK (v2.1+3.0)</a>
     </div>
   </header>
 
@@ -38,64 +49,99 @@
     <section class="viewport-wrap" id="viewportWrap">
       <canvas id="glCanvas"></canvas>
 
-      <!-- Always-accessible floating action bar inside viewport -->
       <div class="viewport-quickbar">
-        <button class="quick-pill primary" id="btnQuickCenter">🎯 Вернуть объект в середину</button>
+        <button class="quick-pill primary" id="btnQuickCenter">🎯 В центр</button>
         <button class="quick-pill" id="btnQuickWater">🌊 Вода 3D: ВЫКЛ</button>
+        <button class="quick-pill active" id="btnQuickSound">🔊 3D Звук: ВКЛ</button>
+        <button class="quick-pill" id="btnPhoneFrame">📱 Рамка экрана</button>
       </div>
 
-      <div class="viewport-hint">
-        ЛКМ / 1 палец — крутить 3D объект • Колесо / 2 пальца — зум • Двойной клик — импульс • «В центр» — возврат в середину
+      <div class="viewport-hint" id="viewportHint">
+        ПК: ЛКМ — крутить объект • ПКМ — обзор камеры • WASD/QE — полёт • Колесо — зум • Пробел/2× клик — импульс
       </div>
     </section>
 
     <aside class="inspector">
       <div class="tabs">
-        <button class="tab active" data-tab="tab-obj">Объект</button>
-        <button class="tab" data-tab="tab-mat">Материал</button>
+        <button class="tab active" data-tab="tab-obj">3D Модели</button>
+        <button class="tab" data-tab="tab-mat">8K / Матер.</button>
         <button class="tab" data-tab="tab-map">Карта</button>
-        <button class="tab" data-tab="tab-phy">Физика</button>
-        <button class="tab" data-tab="tab-gfx">Графика</button>
+        <button class="tab" data-tab="tab-phy">FluxPhys™</button>
+        <button class="tab" data-tab="tab-gfx">DLSS / Кадры</button>
+        <button class="tab" data-tab="tab-sfx">3D Звук</button>
+        <button class="tab" data-tab="tab-sdk" style="grid-column: span 2;">Код SDK (C++ / C / C# / Py / HTML / Java)</button>
       </div>
 
-      <!-- TAB 1: OBJECT -->
+      <div class="v21-notice" style="margin: 8px 12px 0;">
+        Активен классический режим <b>Движка v2.1.0</b>. Переключитесь на <b>Ядро v3.0.0</b> сверху для разблокировки FluxPhys™, DLSS, Генерации кадров, OBJ/FBX/JSON, 8K и 3D-звука!
+      </div>
+
+      <!-- TAB 1: OBJECT, OBJ/FBX/JSON MODELS & ANIMATIONS -->
       <div class="panel active" id="tab-obj">
-        <h3>3D Фигура (все 6 фигур имеют точную 3D-коллизию)</h3>
-        <div class="grid-btns" id="shapeGrid">
-          <button class="chip active" data-shape="0">Куб (Квадрат)</button>
-          <button class="chip" data-shape="1">Шар (Сфера)</button>
+        <h3>Базовые 3D Фигуры (точная 3D-коллизия)</h3>
+        <div class="grid-btns-3" id="shapeGrid">
+          <button class="chip active" data-shape="0">Куб</button>
+          <button class="chip" data-shape="1">Шар</button>
           <button class="chip" data-shape="2">Цилиндр</button>
-          <button class="chip" data-shape="3">Тор (Кольцо)</button>
+          <button class="chip" data-shape="3">Тор</button>
           <button class="chip" data-shape="4">Капсула</button>
           <button class="chip" data-shape="5">Конус</button>
         </div>
 
-        <h3>Позиция, вращение и камера</h3>
-        <div class="grid-btns">
-          <button class="chip active" id="btnReturnCenterObj">🎯 В середину сцены</button>
-          <button class="chip" id="btnResetTransform">Сброс угла и камеры</button>
-          <button class="chip" id="btnAutoRotate">Авто-вращение: ВЫКЛ</button>
-          <button class="chip active" id="btnTouchMode">Палец: Объект</button>
+        <div class="v3-section">
+          <h3>Импорт 3D Моделей (.OBJ, .FBX, .JSON) — v3.0</h3>
+          <div class="grid-btns-3" id="sampleModelGrid">
+            <button class="chip" data-sample="obj_starship">🚀 .OBJ Истребитель</button>
+            <button class="chip" data-sample="fbx_mechacore">🛸 .FBX Меха-Ядро</button>
+            <button class="chip" data-sample="json_astrabot">🤖 .JSON Робот+Аним</button>
+          </div>
+          <label class="file-btn">
+            📂 Загрузить свой файл 3D модели (.OBJ / .FBX / .JSON)
+            <input type="file" id="fileModelInput" accept=".obj,.fbx,.json" />
+          </label>
+          <div class="info-box" id="modelStatusBox">Модель: процедурный примитив (готово к импорту OBJ / FBX / JSON)</div>
+
+          <h3>Система анимаций AnimGraph™ (v3.0)</h3>
+          <div class="grid-btns" id="animGrid">
+            <button class="chip active" data-anim="0">Выкл (Статика)</button>
+            <button class="chip" data-anim="1">Левитация (Idle)</button>
+            <button class="chip" data-anim="2">Турбо-Разворот</button>
+            <button class="chip" data-anim="3">Прыжковый Цикл</button>
+            <button class="chip" data-anim="4">Скелетная Био-Волна</button>
+            <button class="chip" data-anim="5">Ключи FBX / JSON</button>
+          </div>
+          <label class="slider-label">
+            <span>Скорость анимации</span>
+            <strong id="valAnimSpeed">1.00×</strong>
+          </label>
+          <input type="range" id="rngAnimSpeed" min="20" max="280" value="100" />
         </div>
 
+        <h3>Позиция и масштаб</h3>
+        <div class="grid-btns">
+          <button class="chip active" id="btnReturnCenterObj">🎯 В середину</button>
+          <button class="chip" id="btnResetTransform">Сброс камеры</button>
+          <button class="chip" id="btnAutoRotate">Авто-вращ: ВЫКЛ</button>
+          <button class="chip active" id="btnTouchMode">Курсор: Объект</button>
+        </div>
         <label class="slider-label">
-          <span>Масштаб объекта</span>
+          <span>Масштаб модели</span>
           <strong id="valScale">1.00x</strong>
         </label>
-        <input type="range" id="rngScale" min="50" max="165" value="100" />
+        <input type="range" id="rngScale" min="45" max="170" value="100" />
       </div>
 
-      <!-- TAB 2: MATERIAL -->
+      <!-- TAB 2: MATERIALS & 1080p-8K TEXTURES -->
       <div class="panel" id="tab-mat">
-        <h3>PBR и LiteRay™ Материалы</h3>
+        <h3>Честные PBR-материалы (зеркальное — только «Зеркало»)</h3>
         <div class="grid-btns" id="matGrid">
-          <button class="chip active" data-mat="0">Зеркало</button>
-          <button class="chip" data-mat="1">Золото</button>
-          <button class="chip" data-mat="2">Стекло (Кристалл)</button>
-          <button class="chip" data-mat="3">Рубин-Хром</button>
-          <button class="chip" data-mat="4">Мрамор</button>
-          <button class="chip" data-mat="5">Керамика</button>
-          <button class="chip" data-mat="6">Неон</button>
+          <button class="chip active" data-mat="0">Зеркало (Хром)</button>
+          <button class="chip" data-mat="1">Золото (Шлиф.)</button>
+          <button class="chip" data-mat="2">Стекло (Линза)</button>
+          <button class="chip" data-mat="3">Рубин (Сатин)</button>
+          <button class="chip" data-mat="4">Мрамор (Камень)</button>
+          <button class="chip" data-mat="5">Керамика (Мат)</button>
+          <button class="chip" data-mat="6">Карбон-Неон</button>
           <button class="chip" data-mat="7">Голограмма</button>
         </div>
 
@@ -110,128 +156,242 @@
           <strong id="valMetal">1.00</strong>
         </label>
         <input type="range" id="rngMetal" min="0" max="100" value="100" />
+
+        <div class="v3-section">
+          <h3>Текстуры высокого разрешения: от 1080p до 8K (v3.0)</h3>
+          <div class="grid-btns" id="texResGrid">
+            <button class="chip active" data-texres="1080p">1080p FHD (1920×1080)</button>
+            <button class="chip" data-texres="2k">2K QHD (2560×1440)</button>
+            <button class="chip" data-texres="4k">4K UHD (3840×2160)</button>
+            <button class="chip" data-texres="8k">🔥 8K Ultra (7680×4320)</button>
+          </div>
+
+          <h3>Пресет PBR-текстуры (Anisotropic 16× + Mipmaps)</h3>
+          <div class="grid-btns" id="texPresetGrid">
+            <button class="chip active" data-texp="0">Нет (Базовый PBR)</button>
+            <button class="chip" data-texp="1">Карбон-Кевлар</button>
+            <button class="chip" data-texp="2">Дамасский Титан</button>
+            <button class="chip" data-texp="3">Гранит / Кладка</button>
+            <button class="chip" data-texp="4">Дерево Орех</button>
+            <button class="chip" data-texp="5">Сетка 1080p–8K</button>
+          </div>
+          <label class="file-btn">
+            🖼️ Загрузить свою текстуру 1080p–8K (.PNG / .JPG / .WEBP)
+            <input type="file" id="fileTexInput" accept="image/*" />
+          </label>
+          <div class="info-box" id="texStatusBox">Текстурный буфер: процедурный PBR (0 МБ доп. VRAM)</div>
+        </div>
       </div>
 
-      <!-- TAB 3: GAME MAPS / LOCATIONS -->
+      <!-- TAB 3: MAPS & TRAFFIC -->
       <div class="panel" id="tab-map">
-        <h3>Выбор игровой карты / локации</h3>
+        <h3>Выбор игровой карты (мир 72×72 метра)</h3>
         <div class="grid-btns" id="mapGrid">
           <button class="chip active" data-map="0">Студия (Полигон)</button>
-          <button class="chip" data-map="1">Дома (Деревня)</button>
-          <button class="chip" data-map="2">Город (Мегаполис)</button>
+          <button class="chip" data-map="1">Дома (Большая Деревня)</button>
+          <button class="chip" data-map="2">Большой Город (Мегаполис)</button>
           <button class="chip" data-map="3">Рампы (Паркур)</button>
-          <button class="chip" data-map="4" style="grid-column: span 2;">Кибер-Город (Неоновая ночь)</button>
+          <button class="chip" data-map="4" style="grid-column: span 2;">Кибер-Мегаполис (Неоновая ночь)</button>
+        </div>
+
+        <h3>Движущийся фон и тест нагрузки (машины, поезда, дроны)</h3>
+        <div class="grid-btns" id="trafficGrid">
+          <button class="chip" data-traffic="0">Выкл (0 объектов)</button>
+          <button class="chip active" data-traffic="1">Обычный (54 движ.)</button>
+          <button class="chip" data-traffic="2">Плотный (140 движ.)</button>
+          <button class="chip" data-traffic="3">🔥 Экстрим (280 — Нагрузка!)</button>
         </div>
 
         <div class="info-box">
-          <strong>Особенности 3D-локаций (батч-рендер за 3–5 вызовов):</strong><br/>
-          • <b>Дома (Деревня):</b> коттеджи с двускатными крышами, трубами, окнами, деревьями и каменными дорожками.<br/>
-          • <b>Город:</b> асфальтовые проспекты с разметкой, тротуары и высотные небоскрёбы.<br/>
-          • <b>Рампы (Паркур):</b> наклонные трамплины, платформы и колонны для теста скатывания.<br/>
-          • <b>Кибер-Город:</b> ночной мокрый квартал с неоновой аркой для теста зеркал <code>LiteRay™</code>.<br/>
-          <em>Все дома, небоскрёбы и рампы имеют честную 3D-коллизию!</em>
+          • <b>50+ небоскрёбов</b>, эстакады монорельса и многополосные проспекты.<br/>
+          • В режиме <b>v3.0 HyperOpt™ 3.0</b> заэкранные машины и дроны автоматически отсекаются 6-плоскостным Frustum Culling без потери качества!
         </div>
       </div>
 
-      <!-- TAB 4: PHYSICS, WEIGHT & 3D WATER -->
+      <!-- TAB 4: FLUXPHYS CUSTOM MULTI-PARAMETER PHYSICS -->
       <div class="panel" id="tab-phy">
-        <h3>Гравитация, 3D-вода и возврат в центр</h3>
+        <h3>Гравитация, 3D-Вода и Спавн объектов</h3>
         <div class="grid-btns">
           <button class="chip" id="btnGravity">Гравитация: ВЫКЛ</button>
           <button class="chip" id="btnWater">🌊 Вода 3D: ВЫКЛ</button>
-          <button class="chip active" id="btnReturnCenterPhy" style="grid-column: span 2;">🎯 Вернуть главный объект в середину</button>
+          <button class="chip active" id="btnSpawn5">+5 тел (Все формы)</button>
+          <button class="chip active" id="btnSpawn15">+15 тел (Стресс)</button>
+          <button class="chip" id="btnExplosion">💥 Взрывная волна!</button>
+          <button class="chip" id="btnClearBodies">Очистить тела</button>
         </div>
 
-        <h3>Вес объекта (кг) и потопление в воде</h3>
+        <div class="v3-section">
+          <h3>Кастомная технология физики FluxPhys™ (v3.0)</h3>
+          <div class="tech-list">
+            <label class="tech-card">
+              <input type="checkbox" id="chkFluxWind" />
+              <div>
+                <strong>Турбулентный Ветер + Аэродинамика (Cd × Площадь)</strong>
+                <small>Аналитическое затухание сопротивления воздуха O(1) без просадки FPS</small>
+              </div>
+            </label>
+            <label class="tech-card">
+              <input type="checkbox" id="chkFluxMagnus" checked />
+              <div>
+                <strong>Эффект Магнуса (Закрутка в полёте)</strong>
+                <small>Вращающиеся тела отклоняются в воздухе по формуле F = S·(ω × v)</small>
+              </div>
+            </label>
+            <label class="tech-card">
+              <input type="checkbox" id="chkFluxGyro" checked />
+              <div>
+                <strong>Гироскопическая прецессия + Сухое трение (μs/μk)</strong>
+                <small>Анизотропный тензор инерции (Ix, Iy, Iz) + трение покоя и качения</small>
+              </div>
+            </label>
+          </div>
+          <label class="slider-label">
+            <span>Скорость порывов ветра</span>
+            <strong id="valWind">6.5 м/с</strong>
+          </label>
+          <input type="range" id="rngWind" min="0" max="220" value="65" />
+        </div>
+
+        <h3>Вес объекта (кг) и закон Архимеда</h3>
         <div class="grid-btns" id="weightPresetGrid">
-          <button class="chip" data-kg="0.5">Пенопласт 0.5 кг (Плавает)</button>
-          <button class="chip active" data-kg="2.5">Дерево 2.5 кг (На воде)</button>
-          <button class="chip" data-kg="12.0">Камень 12 кг (Тонет!)</button>
-          <button class="chip" data-kg="25.0">Свинец 25 кг (На дно!)</button>
+          <button class="chip" data-kg="0.5">Пенопласт 0.5 кг</button>
+          <button class="chip active" data-kg="2.5">Дерево 2.5 кг</button>
+          <button class="chip" data-kg="12.0">Камень 12 кг (Тонет)</button>
+          <button class="chip" data-kg="25.0">Свинец 25 кг (На дно)</button>
         </div>
-
         <label class="slider-label">
           <span id="lblWeightState">Плавает на воде (&le; 5.0 кг)</span>
           <strong id="valWeight">2.5 кг</strong>
         </label>
         <input type="range" id="rngWeight" min="2" max="300" value="25" />
 
-        <h3>Массовая оптимизированная физика (Spatial Hash Grid)</h3>
         <div class="grid-btns">
-          <button class="chip active" id="btnSpawn5">+5 тел (Все формы)</button>
-          <button class="chip active" id="btnSpawn15">+15 тел (Стресс-тест)</button>
-          <button class="chip" id="btnExplosion">💥 Взрывная волна!</button>
-          <button class="chip" id="btnClearBodies">Очистить тела</button>
           <button class="chip" id="btnSpring">Пружина: ВЫКЛ</button>
           <button class="chip" id="btnVortex">Вихрь: ВЫКЛ</button>
           <button class="chip" id="btnCloth" style="grid-column: span 2;">Мягкая ткань (Verlet): ВЫКЛ</button>
         </div>
 
-        <div class="info-box" id="HierarchyReadout">
-          Загрузка инспектора сцены...
-        </div>
+        <div class="info-box" id="HierarchyReadout">Инспектор FluxPhys™ готов...</div>
       </div>
 
-      <!-- TAB 5: GRAPHICS & CUSTOM TECH -->
+      <!-- TAB 5: ASTRASR (DLSS), CHRONOFRAME (FRAME GEN) & HYPEROPT 3.0 -->
       <div class="panel" id="tab-gfx">
-        <h3>Пресеты качества графики</h3>
-        <div class="grid-btns" id="presetGrid">
-          <button class="chip" data-preset="low">Эко (Низкие)</button>
-          <button class="chip" data-preset="medium">Средние</button>
-          <button class="chip active" data-preset="high">Высокие</button>
-          <button class="chip" data-preset="ultra">Ультра</button>
+        <div class="v3-section">
+          <h3>AstraSR™ — Супер-Разрешение (Наш аналог DLSS, v3.0)</h3>
+          <div class="grid-btns" id="astraSrGrid">
+            <button class="chip" data-sr="0">Выкл (Native 100%)</button>
+            <button class="chip" data-sr="1">Ultra Quality (77%)</button>
+            <button class="chip active" data-sr="2">Quality / Качество (67%)</button>
+            <button class="chip" data-sr="3">Balanced / Баланс (58%)</button>
+            <button class="chip" data-sr="4">Performance (50%)</button>
+            <button class="chip" data-sr="5">Ultra Perf (38%)</button>
+          </div>
+
+          <h3>ChronoFrame™ — Генерация кадров (Optical Flow, v3.0)</h3>
+          <div class="grid-btns-3" id="chronoGrid">
+            <button class="chip" data-fg="0">1× Выкл</button>
+            <button class="chip active" data-fg="1">🔥 2× Кадры</button>
+            <button class="chip" data-fg="2">⚡ 3× Мульти</button>
+          </div>
         </div>
 
-        <h3>Кастомные технологии движка</h3>
+        <h3>Пресеты адаптации и оптимизации (Телефон / ПК)</h3>
+        <div class="grid-btns" id="presetGrid">
+          <button class="chip" data-preset="low">📱 Телефон Эко</button>
+          <button class="chip" data-preset="medium">📱 Телефон Баланс</button>
+          <button class="chip active" data-preset="high">🖥️ Высокие + DLSS</button>
+          <button class="chip" data-preset="ultra">🖥️ ПК Ультра (Натив)</button>
+        </div>
+
         <div class="tech-list">
-          <label class="tech-card">
-            <input type="checkbox" id="chkLiteRay" checked />
-            <div>
-              <strong>LiteRay™ — Мин. трассировка лучей</strong>
-              <small>Отражения объектов, домов и воды с отсечением важности (&lt;0.04 мс CPU)</small>
-            </div>
-          </label>
           <label class="tech-card">
             <input type="checkbox" id="chkHyperOpt" checked />
             <div>
-              <strong>HyperOpt™ — Повышенная оптимизация</strong>
-              <small>Динамический FBO + CAS-резкость + VAO-батчинг + Auto-LOD</small>
+              <strong>HyperOpt™ 3.0 — Фрустум-отсечение + Auto-LOD</strong>
+              <small>6-плоскостной Frustum Culling + VAO-батчинг + спящий режим тел</small>
+            </div>
+          </label>
+          <label class="tech-card">
+            <input type="checkbox" id="chkLiteRay" checked />
+            <div>
+              <strong>LiteRay™ — Трассировка отражений и преломлений</strong>
+              <small>Честные зеркала, линзы и отражения на воде (&lt;0.04 мс CPU)</small>
             </div>
           </label>
           <label class="tech-card">
             <input type="checkbox" id="chkNanoGI" checked />
             <div>
-              <strong>NanoGI™ — Аналитическое глоб. освещение</strong>
-              <small>Непрямой отскок света неба и зданий без тяжёлых лайтмап</small>
-            </div>
-          </label>
-          <label class="tech-card">
-            <input type="checkbox" id="chkMicroShadow" checked />
-            <div>
-              <strong>MicroShadow™ — Мягкие полутени</strong>
-              <small>Контактные тени без расхода 32 МБ VRAM на теневые карты</small>
+              <strong>NanoGI™ + MicroShadow™</strong>
+              <small>Аналитический отскок света неба и мягкие контактные полутени</small>
             </div>
           </label>
           <label class="tech-card">
             <input type="checkbox" id="chkWireframe" />
             <div>
-              <strong>Инструмент: Полигональная сетка (Wireframe)</strong>
-              <small>Визуализация треугольников и уровней детализации Auto-LOD</small>
+              <strong>Показать полигональную 3D-сетку (Wireframe)</strong>
+              <small>Визуализация треугольников LOD и импортированных OBJ/FBX/JSON</small>
             </div>
           </label>
         </div>
 
         <label class="slider-label">
-          <span>Макс. масштаб рендера</span>
-          <strong id="valResScale">100%</strong>
-        </label>
-        <input type="range" id="rngResScale" min="50" max="100" value="100" />
-
-        <label class="slider-label">
-          <span>Азимут Солнца</span>
+          <span>Солнце (Азимут освещения)</span>
           <strong id="valSun">42°</strong>
         </label>
         <input type="range" id="rngSun" min="0" max="360" value="42" />
+      </div>
+
+      <!-- TAB 6: ECHOWAVE 3D REALISTIC AUDIO -->
+      <div class="panel" id="tab-sfx">
+        <div class="v3-section">
+          <h3>EchoWave™ — Реалистичный 3D-Звук и Акустика (v3.0)</h3>
+          <div class="grid-btns">
+            <button class="chip active" id="btnAudioMaster">🔊 3D Звук: ВКЛ</button>
+            <button class="chip active" id="btnAudioReverb">🏙️ Эхо / Реверб: ВКЛ</button>
+            <button class="chip" id="btnAudioAmbient">🌬️ Шум мира: ВЫКЛ</button>
+            <button class="chip active" id="btnTestSound">🔔 Тест 3D удара!</button>
+          </div>
+
+          <label class="slider-label">
+            <span>Громкость акустики</span>
+            <strong id="valVolume">75%</strong>
+          </label>
+          <input type="range" id="rngVolume" min="0" max="100" value="75" />
+
+          <label class="file-btn">
+            🎵 Загрузить свой звук (.MP3 / .WAV / .OGG) как 3D-источник на объекте
+            <input type="file" id="fileAudioInput" accept="audio/*" />
+          </label>
+          <button class="chip" id="btnStopCustomAudio">⏹ Остановить пользовательский трек</button>
+
+          <div class="info-box" id="audioStatusBox">
+            Акустический движок EchoWave™ HRTF:<br/>
+            • Металл/Золото → колокольные модальные гармоники<br/>
+            • Стекло/Рубин → кристаллический резонанс<br/>
+            • Мрамор/Керамика → каменный/матовый стук<br/>
+            • Вода → 3D-всплеск пены и пузырьков по энергии удара (Дж)!
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 7: MULTI-LANGUAGE SDK GENERATOR (C++, C, C#, PYTHON, HTML, JAVA) -->
+      <div class="panel" id="tab-sdk">
+        <h3>Единый Движок под 6 языков программирования</h3>
+        <div class="grid-btns-3" id="langGrid">
+          <button class="chip active" data-lang="cpp">C++ (C++17)</button>
+          <button class="chip" data-lang="c">C (ANSI C99)</button>
+          <button class="chip" data-lang="csharp">C# (.NET/Unity)</button>
+          <button class="chip" data-lang="python">Python 3</button>
+          <button class="chip" data-lang="html">HTML5 / JS</button>
+          <button class="chip" data-lang="java">Java (Android/PC)</button>
+        </div>
+
+        <div class="grid-btns">
+          <button class="chip active" id="btnCopySdk">📋 Скопировать код</button>
+          <button class="chip" id="btnExportJson">💾 Экспорт сцены (.JSON)</button>
+        </div>
+
+        <pre class="code-box" id="sdkCodePreview">Генерация кода...</pre>
       </div>
     </aside>
   </main>

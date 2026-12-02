@@ -1,7 +1,10 @@
 package com.astraforge.engine.core;
 
+import com.astraforge.engine.audio.SpatialAudioEngine;
 import com.astraforge.engine.graphics.AstraRenderer;
+import com.astraforge.engine.graphics.HighResTextureManager;
 import com.astraforge.engine.graphics.Material;
+import com.astraforge.engine.graphics.Mesh;
 import com.astraforge.engine.graphics.MeshFactory;
 import com.astraforge.engine.math.Ray;
 import com.astraforge.engine.math.Vec3;
@@ -9,6 +12,8 @@ import com.astraforge.engine.physics.ForceField;
 import com.astraforge.engine.physics.PhysicsWorld;
 import com.astraforge.engine.physics.RigidBody;
 import com.astraforge.engine.physics.SpringJoint;
+import com.astraforge.engine.tech.AstraSRTech;
+import com.astraforge.engine.tech.ChronoFrameTech;
 import com.astraforge.engine.tech.CustomTechModule;
 import com.astraforge.engine.tech.CustomTechRegistry;
 import com.astraforge.engine.tech.HyperOptTech;
@@ -16,15 +21,21 @@ import com.astraforge.engine.tech.LiteRayTech;
 import com.astraforge.engine.tech.MicroShadowTech;
 import com.astraforge.engine.tech.NanoGITech;
 import com.astraforge.engine.tools.EngineProfiler;
+import com.astraforge.engine.tools.ModelAssetLoader;
 import com.astraforge.engine.tools.TouchOrbitController;
+import com.astraforge.engine.world.BackgroundTrafficManager;
 import com.astraforge.engine.world.WorldMapManager;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Main Facade of AstraForge 3D Mobile Engine (v2.0).
- * Coordinates Scene ECS, Shape-Accurate PhysicsWorld, 3D WorldMapManager (Studio, Houses, City,
- * Parkour, Cyber-City), Gerstner Water & Weight/Sinking Physics, and CustomTechRegistry.
+ * Unified Dual-Core Facade of AstraForge 3D Engine (v2.1.0 ⇄ v3.0.0).
+ * Supports live switching between Engine v2.1.0 (Classic Core) and Engine v3.0.0:
+ *  - FluxPhys™ Multi-Parameter Lightweight Realism Physics
+ *  - AstraSR™ (DLSS Analogue) + ChronoFrame™ (Frame Generation)
+ *  - 1080p -> 8K High-Resolution PBR Textures + EchoWave™ Realistic 3D Spatial Audio
+ *  - Universal OBJ / FBX / JSON 3D Model Loading + AnimGraph™ Animations
+ *  - HyperOpt™ 3.0 Frustum Culling & Phone/Tablet/PC Adaptation
  */
 public final class AstraEngine {
     public static final int PRESET_LOW = 0;
@@ -33,16 +44,27 @@ public final class AstraEngine {
     public static final int PRESET_ULTRA = 3;
     public static final int MAX_DYNAMIC_BODIES = 56;
 
+    public static final String VERSION_2_1_0 = "2.1.0";
+    public static final String VERSION_3_0_0 = "3.0.0";
+
+    private String engineVersion = VERSION_3_0_0;
+
     public final Scene scene = new Scene();
     public final Camera camera = new Camera();
     public final PhysicsWorld physics = new PhysicsWorld();
     public final WorldMapManager worldMap = new WorldMapManager();
+    public final BackgroundTrafficManager trafficManager = new BackgroundTrafficManager();
     public final AstraRenderer renderer = new AstraRenderer();
+    public final HighResTextureManager textureManager = new HighResTextureManager();
+    public final SpatialAudioEngine audioEngine = new SpatialAudioEngine();
+    public final ModelAssetLoader.AnimationController animController = new ModelAssetLoader.AnimationController();
     public final CustomTechRegistry techRegistry = new CustomTechRegistry();
     public final EngineProfiler profiler = new EngineProfiler();
     public final TouchOrbitController touchController = new TouchOrbitController();
 
     public final LiteRayTech liteRayTech = new LiteRayTech();
+    public final AstraSRTech astraSRTech = new AstraSRTech();
+    public final ChronoFrameTech chronoFrameTech = new ChronoFrameTech();
     public final HyperOptTech hyperOptTech = new HyperOptTech();
     public final NanoGITech nanoGITech = new NanoGITech();
     public final MicroShadowTech microShadowTech = new MicroShadowTech();
@@ -53,8 +75,8 @@ public final class AstraEngine {
     public SpringJoint heroSpringJoint;
     public ForceField vortexField;
 
-    /** Selected physical weight (kg) for hero and newly spawned test objects. */
     public float currentWeightKg = 2.5f;
+    public String loadedModelLabel = "Примитив";
     public float elapsedTimeSec = 0f;
     private long lastFrameNano = 0L;
     private int spawnCounter = 0;
@@ -62,11 +84,47 @@ public final class AstraEngine {
 
     public AstraEngine() {
         techRegistry.register(liteRayTech);
+        techRegistry.register(astraSRTech);
+        techRegistry.register(chronoFrameTech);
         techRegistry.register(hyperOptTech);
         techRegistry.register(nanoGITech);
         techRegistry.register(microShadowTech);
 
+        physics.impactListener = new PhysicsWorld.ImpactAudioListener() {
+            public void onPhysicalImpact(float x, float y, float z, float joules, int soundClass, boolean isWater) {
+                if (isVersion3()) {
+                    audioEngine.triggerImpact3D(x, y, z, joules, soundClass, isWater);
+                }
+            }
+        };
+
         initDefaultShowcaseScene();
+    }
+
+    public String getEngineVersion() {
+        return engineVersion;
+    }
+
+    public boolean isVersion3() {
+        return VERSION_3_0_0.equals(engineVersion);
+    }
+
+    /**
+     * Switches live between Engine v2.1.0 and Engine v3.0.0!
+     */
+    public void setEngineVersion(String version) {
+        this.engineVersion = VERSION_2_1_0.equals(version) ? VERSION_2_1_0 : VERSION_3_0_0;
+        boolean v3 = isVersion3();
+        physics.fluxPhysEnabled = v3;
+        if (!v3) {
+            physics.windEnabled = false;
+            animController.mode = ModelAssetLoader.ANIM_OFF;
+            if (heroEntity != null && heroEntity.meshType == MeshFactory.MESH_CUSTOM_MODEL) {
+                setHeroShape(MeshFactory.MESH_CUBE);
+            }
+        }
+        renderer.resetTemporalHistory();
+        physics.wakeAll();
     }
 
     public void registerCustomTech(CustomTechModule customModule) {
@@ -74,13 +132,11 @@ public final class AstraEngine {
     }
 
     private void initDefaultShowcaseScene() {
-        // 1. World Floor
         floorEntity = new Entity(scene.allocateId(), "WorldFloor", MeshFactory.MESH_FLOOR, Material.createStudioFloor());
         floorEntity.isFloor = true;
         floorEntity.position.set(0f, physics.floorY, 0f);
         scene.addEntity(floorEntity);
 
-        // 2. Central Hero Rotatable Object
         heroEntity = new Entity(scene.allocateId(), "HeroObject", MeshFactory.MESH_CUBE, Material.createMirror());
         heroEntity.position.set(0f, 0.15f, 0f);
         RigidBody heroBody = new RigidBody(heroEntity.id, RigidBody.SHAPE_CUBE, currentWeightKg, 1.0f);
@@ -90,20 +146,17 @@ public final class AstraEngine {
         physics.addBody(heroBody);
         scene.addEntity(heroEntity);
 
-        // Spring suspension joint
         heroSpringJoint = new SpringJoint(heroBody, null, 1.35f, 44.0f, 4.8f);
         heroSpringJoint.worldAnchorB.set(0f, 1.75f, 0f);
         heroSpringJoint.enabled = false;
         physics.joints.add(heroSpringJoint);
 
-        // Vortex force field
         vortexField = new ForceField();
         vortexField.type = ForceField.TYPE_VORTEX;
         vortexField.radius = 6.0f;
         vortexField.enabled = false;
         physics.forceFields.add(vortexField);
 
-        // 3. Orbiting reference spheres (shown in Studio map)
         float[][] satColors = new float[][] {
             {0.96f, 0.22f, 0.34f},
             {0.16f, 0.78f, 0.98f},
@@ -132,24 +185,24 @@ public final class AstraEngine {
         }
 
         worldMap.buildMap(WorldMapManager.MAP_STUDIO, scene, physics, floorEntity, satellites);
+        trafficManager.rebuildActors(WorldMapManager.MAP_STUDIO, physics.floorY);
     }
 
-    /**
-     * Loads one of the 5 3D Game Maps (Studio, Village Houses, City Downtown, Parkour Ramps, Cyber-City).
-     */
     public void loadMap(int mapType) {
         worldMap.buildMap(mapType, scene, physics, floorEntity, satellites);
+        trafficManager.rebuildActors(worldMap.currentMap, physics.floorY);
         if (mapType != WorldMapManager.MAP_STUDIO) {
-            // Slightly wider camera framing so houses/skyscrapers are immediately visible!
-            if (camera.distance < 4.6f) camera.distance = 5.2f;
+            if (camera.distance < 6.4f) camera.distance = 6.8f;
+            if (camera.pitchRad < 0.36f) camera.pitchRad = 0.38f;
         }
         physics.wakeAll();
     }
 
-    /**
-     * Teleports the main Hero Object directly back to the center of the scene (0, y, 0),
-     * zeroing all velocities and restoring upright orientation.
-     */
+    public void setTrafficLoadLevel(int level) {
+        trafficManager.loadLevel = Math.max(0, Math.min(3, level));
+        trafficManager.rebuildActors(worldMap.currentMap, physics.floorY);
+    }
+
     public void resetHeroToCenter() {
         if (heroEntity == null) return;
         float spawnY = physics.gravityEnabled ? 0.85f : 0.15f;
@@ -166,17 +219,48 @@ public final class AstraEngine {
     public void setHeroShape(int meshType) {
         if (heroEntity == null) return;
         heroEntity.meshType = meshType;
+        if (meshType != MeshFactory.MESH_CUSTOM_MODEL) {
+            loadedModelLabel = "Примитив";
+        }
         if (heroEntity.rigidBody != null) {
+            int physShape = (meshType == MeshFactory.MESH_CUSTOM_MODEL) ? RigidBody.SHAPE_CONE : meshType;
             boolean wasKin = heroEntity.rigidBody.isKinematic;
-            heroEntity.rigidBody.configureShapeAndMass(meshType, currentWeightKg, heroEntity.scale.x);
+            heroEntity.rigidBody.configureShapeAndMass(physShape, currentWeightKg, heroEntity.scale.x);
             heroEntity.rigidBody.setStaticOrKinematic(false, wasKin);
             heroEntity.rigidBody.wakeUp();
+        }
+    }
+
+    public void applyCustomHeroMesh(Mesh mesh, String label) {
+        if (mesh == null || heroEntity == null) return;
+        renderer.setCustomHeroMesh(mesh);
+        heroEntity.meshType = MeshFactory.MESH_CUSTOM_MODEL;
+        loadedModelLabel = label != null ? label : "CustomModel";
+        if (heroEntity.rigidBody != null) {
+            boolean wasKin = heroEntity.rigidBody.isKinematic;
+            heroEntity.rigidBody.configureShapeAndMass(RigidBody.SHAPE_CONE, currentWeightKg, heroEntity.scale.x);
+            heroEntity.rigidBody.setStaticOrKinematic(false, wasKin);
         }
     }
 
     public void setHeroMaterial(Material mat) {
         if (heroEntity == null || mat == null) return;
         heroEntity.material = mat;
+        if (heroEntity.rigidBody != null) {
+            if (mat.metallic > 0.7f && mat.roughness < 0.35f) {
+                heroEntity.rigidBody.materialSoundClass = 0; // Metal
+                heroEntity.rigidBody.surfaceHardness = 0.96f;
+            } else if (mat.transmission > 0.4f) {
+                heroEntity.rigidBody.materialSoundClass = 1; // Crystal Glass
+                heroEntity.rigidBody.surfaceHardness = 0.98f;
+            } else if (mat.patternType == Material.PATTERN_MARBLE) {
+                heroEntity.rigidBody.materialSoundClass = 2; // Stone
+                heroEntity.rigidBody.surfaceHardness = 0.88f;
+            } else {
+                heroEntity.rigidBody.materialSoundClass = 3; // Matte Ceramic / Carbon
+                heroEntity.rigidBody.surfaceHardness = 0.65f;
+            }
+        }
     }
 
     public void setHeroWeightKg(float weightKg) {
@@ -194,9 +278,11 @@ public final class AstraEngine {
         if (heroEntity == null) return;
         float s = Math.max(0.45f, Math.min(1.75f, uniformScale));
         heroEntity.scale.set(s, s, s);
+        animController.baseScale = s;
         if (heroEntity.rigidBody != null) {
+            int physShape = (heroEntity.meshType == MeshFactory.MESH_CUSTOM_MODEL) ? RigidBody.SHAPE_CONE : heroEntity.meshType;
             boolean wasKin = heroEntity.rigidBody.isKinematic;
-            heroEntity.rigidBody.configureShapeAndMass(heroEntity.meshType, currentWeightKg, s);
+            heroEntity.rigidBody.configureShapeAndMass(physShape, currentWeightKg, s);
             heroEntity.rigidBody.setStaticOrKinematic(false, wasKin);
         }
     }
@@ -205,8 +291,9 @@ public final class AstraEngine {
         physics.gravityEnabled = enabled;
         if (heroEntity != null && heroEntity.rigidBody != null) {
             if (enabled) {
+                int physShape = (heroEntity.meshType == MeshFactory.MESH_CUSTOM_MODEL) ? RigidBody.SHAPE_CONE : heroEntity.meshType;
                 heroEntity.rigidBody.setStaticOrKinematic(false, false);
-                heroEntity.rigidBody.configureShapeAndMass(heroEntity.meshType, currentWeightKg, heroEntity.scale.x);
+                heroEntity.rigidBody.configureShapeAndMass(physShape, currentWeightKg, heroEntity.scale.x);
                 heroEntity.rigidBody.position.set(heroEntity.position);
                 heroEntity.rigidBody.rotation.set(heroEntity.rotation);
                 heroEntity.rigidBody.wakeUp();
@@ -219,10 +306,6 @@ public final class AstraEngine {
         physics.wakeAll();
     }
 
-    /**
-     * Spawns dynamic 3D physics bodies across all 6 shapes with accurate shape colliders
-     * and the currently configured weight/density (supports up to 56 bodies smoothly!).
-     */
     public void spawnPhysicsBodies(int count) {
         if (!physics.gravityEnabled) {
             setGravitySimulation(true);
@@ -231,7 +314,7 @@ public final class AstraEngine {
         for (int k = 0; k < count && currentDyn < MAX_DYNAMIC_BODIES; k++) {
             spawnCounter++;
             currentDyn++;
-            int shape = spawnCounter % 6; // Cycles Cube, Sphere, Cylinder, Torus, Capsule, Cone!
+            int shape = spawnCounter % 6;
             Material m;
             int mPick = spawnCounter % 5;
             if (mPick == 0) m = Material.createMirror();
@@ -253,11 +336,11 @@ public final class AstraEngine {
                 (float) Math.sin(angle) * ringR
             );
 
-            // Scale mass proportionally to volume (sc^3) relative to hero's selected weight density!
             float scaledMass = Math.max(0.15f, currentWeightKg * sc * sc * sc);
             RigidBody rb = new RigidBody(dyn.id, shape, scaledMass, sc);
             rb.position.set(dyn.position);
             rb.restitution = 0.56f;
+            rb.materialSoundClass = mPick % 4;
             rb.linearVelocity.set(-(float) Math.cos(angle) * 0.65f, 0f, -(float) Math.sin(angle) * 0.65f);
             rb.angularVelocity.set(1.8f, -2.4f, 1.3f);
             dyn.rigidBody = rb;
@@ -292,6 +375,7 @@ public final class AstraEngine {
             liteRayTech.setEnabled(false);
             hyperOptTech.setEnabled(true);
             hyperOptTech.setManualMaxScale(0.62f);
+            astraSRTech.setMode(AstraSRTech.MODE_PERFORMANCE);
             nanoGITech.setEnabled(false);
             microShadowTech.setEnabled(false);
             renderer.forcedLodOffset = 2;
@@ -299,13 +383,15 @@ public final class AstraEngine {
             liteRayTech.setEnabled(true);
             hyperOptTech.setEnabled(true);
             hyperOptTech.setManualMaxScale(0.76f);
+            astraSRTech.setMode(AstraSRTech.MODE_BALANCED);
             nanoGITech.setEnabled(true);
             microShadowTech.setEnabled(false);
             renderer.forcedLodOffset = 1;
         } else if (preset == PRESET_HIGH) {
             liteRayTech.setEnabled(true);
             hyperOptTech.setEnabled(true);
-            hyperOptTech.setManualMaxScale(0.86f);
+            hyperOptTech.setManualMaxScale(0.88f);
+            astraSRTech.setMode(AstraSRTech.MODE_QUALITY);
             nanoGITech.setEnabled(true);
             microShadowTech.setEnabled(true);
             renderer.forcedLodOffset = 0;
@@ -313,6 +399,7 @@ public final class AstraEngine {
             liteRayTech.setEnabled(true);
             hyperOptTech.setEnabled(false);
             hyperOptTech.setManualMaxScale(1.00f);
+            astraSRTech.setMode(AstraSRTech.MODE_OFF);
             nanoGITech.setEnabled(true);
             microShadowTech.setEnabled(true);
             renderer.forcedLodOffset = 0;
@@ -348,22 +435,41 @@ public final class AstraEngine {
             }
         }
 
-        touchController.updateInertia(heroEntity, dt);
+        if (isVersion3()) {
+            animController.update(heroEntity, dt, physics.floorY, physics.gravityEnabled);
+        } else {
+            animController.gpuWaveAmp = 0f;
+        }
+
+        boolean animOwnsTransform = isVersion3() &&
+            animController.mode > ModelAssetLoader.ANIM_OFF &&
+            animController.mode != ModelAssetLoader.ANIM_SKELETAL_GPU;
+        if (!animOwnsTransform) {
+            touchController.updateInertia(heroEntity, dt);
+        }
+
         camera.aspect = (float) renderer.surfaceWidth / Math.max(1.0f, (float) renderer.surfaceHeight);
         camera.updateMatrices();
+        audioEngine.updateListener(camera.position, camera.yawRad);
 
         physics.step(dt, elapsedTimeSec);
         for (int i = 0; i < scene.entities.size(); i++) {
             scene.entities.get(i).syncFromPhysics();
         }
+        trafficManager.update(dt, elapsedTimeSec);
 
         techRegistry.updateAll(this, dt);
-        float techCpu = liteRayTech.getLastCpuTimeMs() + hyperOptTech.getLastCpuTimeMs();
+        float techCpu = liteRayTech.getLastCpuTimeMs()
+            + hyperOptTech.getLastCpuTimeMs()
+            + astraSRTech.getLastCpuTimeMs()
+            + chronoFrameTech.getLastCpuTimeMs()
+            + trafficManager.lastUpdateCpuMs;
 
         renderer.render(this);
 
-        int rw = Math.round(renderer.surfaceWidth * hyperOptTech.getEffectiveRenderScale());
-        int rh = Math.round(renderer.surfaceHeight * hyperOptTech.getEffectiveRenderScale());
+        float effScale = hyperOptTech.getEffectiveRenderScale(this);
+        int rw = Math.round(renderer.surfaceWidth * effScale);
+        int rh = Math.round(renderer.surfaceHeight * effScale);
         profiler.recordFrame(dt, physics.lastStepTimeMs, techCpu, renderer.lastDrawCalls, renderer.lastTriangles, rw, rh);
     }
 }

@@ -32,9 +32,10 @@ def main() -> None:
                 zf.write(full, arcname)
                 file_count += 1
             elif os.path.isdir(full):
-                for dirpath, _, filenames in os.walk(full):
+                for dirpath, dirnames, filenames in os.walk(full):
+                    dirnames[:] = [d for d in dirnames if d not in ("__pycache__", "bin", "obj")]
                     for fn in sorted(filenames):
-                        if fn.endswith((".pyc", ".DS_Store")):
+                        if fn.endswith((".pyc", ".DS_Store", ".class")):
                             continue
                         fp = os.path.join(dirpath, fn)
                         sub_rel = os.path.relpath(fp, root)

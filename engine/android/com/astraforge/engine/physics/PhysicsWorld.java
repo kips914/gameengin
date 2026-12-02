@@ -40,6 +40,20 @@ public final class PhysicsWorld {
     public int sleepingBodyCount = 0;
     public float lastStepTimeMs = 0f;
 
+    // === FluxPhys™ v3.0 Custom Multi-Parameter Lightweight Realism Engine ===
+    public interface ImpactAudioListener {
+        void onPhysicalImpact(float x, float y, float z, float joules, int soundClass, boolean isWater);
+    }
+    public boolean fluxPhysEnabled = true;
+    public boolean windEnabled = false;
+    public float windSpeedMps = 6.5f;
+    public boolean magnusLiftEnabled = true;
+    public boolean gyroPrecessionEnabled = true;
+    public float airDensity = 1.225f;
+    public float lastAeroDragForceN = 0f;
+    public float lastImpactJoules = 0f;
+    public ImpactAudioListener impactListener = null;
+
     // Zero-allocation Spatial Hash Grid buffers
     private final int[] cellHeads = new int[GRID_CELLS];
     private final int[] nextInCell = new int[MAX_BODIES_CAPACITY];
@@ -132,9 +146,14 @@ public final class PhysicsWorld {
 
     public void step(float dt, float totalTimeSec) {
         long t0 = System.nanoTime();
+        lastAeroDragForceN = 0f;
         float clampedDt = Math.min(dt, 0.033f);
-        int steps = Math.max(1, subSteps);
+        int steps = (bodies.size() > 32) ? 1 : (fluxPhysEnabled ? 2 : Math.max(1, subSteps));
         float h = clampedDt / steps;
+
+        float gust = 0.78f + 0.28f * (float) Math.sin(totalTimeSec * 2.1f);
+        float windVx = windEnabled ? windSpeedMps * gust : 0f;
+        float windVz = windEnabled ? windSpeedMps * 0.42f * (float) Math.cos(totalTimeSec * 1.6f) : 0f;
 
         for (int s = 0; s < steps; s++) {
             // 1. Spring joints & force fields
@@ -149,7 +168,7 @@ public final class PhysicsWorld {
                 }
             }
 
-            // 2. Integrate forces, gravity, Archimedes weight/sinking buoyancy, and drag
+            // 2. Integrate forces, gravity, Archimedes weight/sinking buoyancy, and FluxPhys™ aerodynamics
             int bodyCount = bodies.size();
             for (int i = 0; i < bodyCount; i++) {
                 RigidBody b = bodies.get(i);
@@ -157,12 +176,51 @@ public final class PhysicsWorld {
                     b.updateTransformsAndAABB();
                     continue;
                 }
-                if (sleepOptimizationEnabled && b.isSleeping) {
+                if (sleepOptimizationEnabled && b.isSleeping && !windEnabled) {
                     continue;
                 }
 
                 if (gravityEnabled) {
                     b.linearVelocity.addScaledLocal(gravity, h);
+                }
+
+                // === FluxPhys™ Closed-Form Aerodynamics, Magnus Spin Lift & Gyroscopic Precession ===
+                if (fluxPhysEnabled && airDensity > 0f) {
+                    float rvx = b.linearVelocity.x - windVx;
+                    float rvy = b.linearVelocity.y;
+                    float rvz = b.linearVelocity.z - windVz;
+                    float relSpd = (float) Math.sqrt(rvx * rvx + rvy * rvy + rvz * rvz);
+                    if (relSpd > 0.02f) {
+                        float kDrag = 0.5f * airDensity * b.dragCoefficient * b.crossSectionArea;
+                        float dragN = kDrag * relSpd * relSpd;
+                        if (dragN > lastAeroDragForceN) lastAeroDragForceN = dragN;
+                        float decay = (float) Math.exp(-(kDrag * relSpd * b.invMass) * h);
+                        b.linearVelocity.x = windVx + rvx * decay;
+                        b.linearVelocity.y = rvy * decay;
+                        b.linearVelocity.z = windVz + rvz * decay;
+
+                        if (magnusLiftEnabled) {
+                            float wx = b.angularVelocity.x, wy = b.angularVelocity.y, wz = b.angularVelocity.z;
+                            float cx = wy * rvz - wz * rvy;
+                            float cy = wz * rvx - wx * rvz;
+                            float cz = wx * rvy - wy * rvx;
+                            float mScale = 0.5f * airDensity * b.magnusLiftFactor * b.crossSectionArea * b.boundingRadius * b.invMass * h;
+                            b.linearVelocity.addLocal(cx * mScale, cy * mScale, cz * mScale);
+                        }
+                    }
+
+                    if (gyroPrecessionEnabled) {
+                        float wx = b.angularVelocity.x, wy = b.angularVelocity.y, wz = b.angularVelocity.z;
+                        float Lx = b.inertiaPrincipal.x * wx, Ly = b.inertiaPrincipal.y * wy, Lz = b.inertiaPrincipal.z * wz;
+                        float gx = -(wy * Lz - wz * Ly);
+                        float gy = -(wz * Lx - wx * Lz);
+                        float gz = -(wx * Ly - wy * Lx);
+                        b.angularVelocity.addLocal(
+                            gx * b.invInertiaWorld.x * h,
+                            gy * b.invInertiaWorld.y * h,
+                            gz * b.invInertiaWorld.z * h
+                        );
+                    }
                 }
 
                 // True Archimedes Weight vs Displaced Water Buoyancy (Light floats, Heavy sinks!)
@@ -171,22 +229,31 @@ public final class PhysicsWorld {
                     float extY = b.getSupportExtent(0f, -1f, 0f);
                     float bottomY = b.position.y - extY;
                     if (bottomY < waveY) {
+                        if (!b.wasSubmerged && s == 0 && b.linearVelocity.y < -0.65f) {
+                            float splashJ = 0.5f * b.mass * b.linearVelocity.y * b.linearVelocity.y;
+                            lastImpactJoules = Math.max(lastImpactJoules * 0.85f, splashJ);
+                            if (impactListener != null) {
+                                impactListener.onPhysicalImpact(b.position.x, waveY, b.position.z, splashJ, b.materialSoundClass, true);
+                            }
+                        }
+                        b.wasSubmerged = true;
                         float fullHeight = Math.max(0.18f, extY * 2.0f);
                         float submergedFraction = Math.min(1.0f, (waveY - bottomY) / fullHeight);
 
-                        // F_buoy = displacedWaterMassKg * submergedFraction * g
-                        // Upward acceleration a_up = F_buoy / mass = (displacedWaterMassKg / mass) * submerged * g
                         float buoyancyAccel = (b.displacedWaterMassKg * b.invMass) * submergedFraction * 9.81f;
                         b.linearVelocity.y += buoyancyAccel * h;
 
-                        // Hydrodynamic viscous drag (prevents infinite oscillation & makes heavy objects sink realistically!)
                         float linearWaterDrag = Math.max(0.0f, 1.0f - (2.4f + 1.8f * submergedFraction) * h);
                         float quadVy = b.linearVelocity.y * Math.abs(b.linearVelocity.y) * 0.55f * submergedFraction * h;
                         b.linearVelocity.y -= quadVy;
                         b.linearVelocity.x *= linearWaterDrag;
                         b.linearVelocity.z *= linearWaterDrag;
                         b.angularVelocity.scaleLocal(Math.max(0.0f, 1.0f - 2.6f * submergedFraction * h));
+                    } else {
+                        b.wasSubmerged = false;
                     }
+                } else {
+                    b.wasSubmerged = false;
                 }
 
                 // Air drag
@@ -448,8 +515,20 @@ public final class PhysicsWorld {
         float effInvMass = b.invMass + angTerm;
         if (effInvMass <= 1e-6f) return;
 
-        float effRest = (Math.abs(vn) > 0.55f) ? rest : 0.0f;
+        float impactSpd = -vn;
+        float effRest = (impactSpd > 0.55f) ? rest : 0.0f;
+        if (fluxPhysEnabled && effRest > 0f) {
+            effRest *= (float) Math.pow(1.0f + 0.10f * Math.max(0f, impactSpd - 2.8f), -0.32f) * (0.75f + 0.25f * b.surfaceHardness);
+        }
         float jn = -(1.0f + effRest) * vn / effInvMass;
+
+        if (impactSpd > 0.85f) {
+            float impJ = 0.5f * (1.0f / effInvMass) * impactSpd * impactSpd;
+            lastImpactJoules = Math.max(lastImpactJoules * 0.85f, impJ);
+            if (impactListener != null && impJ > 0.10f) {
+                impactListener.onPhysicalImpact(b.position.x, b.position.y, b.position.z, impJ, b.materialSoundClass, false);
+            }
+        }
 
         b.linearVelocity.addLocal(nx * jn * b.invMass, ny * jn * b.invMass, nz * jn * b.invMass);
         b.angularVelocity.addLocal(
@@ -474,8 +553,14 @@ public final class PhysicsWorld {
                 + rxtZ * rxtZ * b.invInertiaWorld.z;
 
             float jt = -tLen / Math.max(1e-5f, tEff);
-            float maxJt = jn * mu;
-            if (Math.abs(jt) > maxJt) jt = -maxJt;
+            if (fluxPhysEnabled) {
+                float staticMax = jn * Math.max(mu * 1.32f, b.staticFriction);
+                float dynMax = jn * mu;
+                if (Math.abs(jt) > staticMax) jt = -dynMax;
+            } else {
+                float maxJt = jn * mu;
+                if (Math.abs(jt) > maxJt) jt = -maxJt;
+            }
 
             b.linearVelocity.addLocal(tx * jt * b.invMass, ty * jt * b.invMass, tz * jt * b.invMass);
             b.angularVelocity.addLocal(
@@ -483,6 +568,9 @@ public final class PhysicsWorld {
                 rxtY * jt * b.invInertiaWorld.y,
                 rxtZ * jt * b.invInertiaWorld.z
             );
+        }
+        if (fluxPhysEnabled && ny > 0.65f) {
+            b.angularVelocity.scaleLocal(Math.max(0.90f, 1.0f - b.rollingResistance * 0.35f));
         }
     }
 

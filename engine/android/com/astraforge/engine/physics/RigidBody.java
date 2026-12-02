@@ -61,11 +61,18 @@ public final class RigidBody {
     public final Vec3 invInertiaWorld = new Vec3(1f, 1f, 1f);
 
     public float restitution = 0.52f;
-    public float staticFriction = 0.52f;
+    public float staticFriction = 0.58f;
     public float dynamicFriction = 0.38f;
+    public float rollingResistance = 0.026f;
     public float linearDamping = 0.05f;
     public float angularDamping = 0.14f;
     public float dragCoefficient = 0.47f;
+    public float crossSectionArea = 1.0f;
+    public float magnusLiftFactor = 0.18f;
+    public float surfaceHardness = 0.85f;
+    public int materialSoundClass = 0; // 0=metal, 1=glass, 2=stone, 3=ceramic
+    public boolean wasSubmerged = false;
+    public final Vec3 inertiaPrincipal = new Vec3(1f, 1f, 1f);
 
     public final AABB worldAABB = new AABB();
 
@@ -97,27 +104,46 @@ public final class RigidBody {
         if (shapeType == SHAPE_CUBE) {
             boundingRadius = 1.07f * 0.62f * s;
             shapeVolFactor = 1.15f;
+            dragCoefficient = 1.05f;
+            crossSectionArea = (1.24f * s) * (1.24f * s);
+            rollingResistance = 0.062f;
         } else if (shapeType == SHAPE_SPHERE) {
             boundingRadius = sphereRadius;
             shapeVolFactor = 1.0f;
+            dragCoefficient = 0.47f;
+            crossSectionArea = 3.14159f * sphereRadius * sphereRadius;
+            rollingResistance = 0.014f;
         } else if (shapeType == SHAPE_CYLINDER) {
             boundingRadius = (float) Math.sqrt(cylRadius * cylRadius + cylHalfH * cylHalfH);
             shapeVolFactor = 0.95f;
+            dragCoefficient = 0.82f;
+            crossSectionArea = (2f * cylRadius) * (2f * cylHalfH);
+            rollingResistance = 0.024f;
         } else if (shapeType == SHAPE_TORUS) {
             boundingRadius = torusMajorR + torusMinorR;
-            shapeVolFactor = 0.58f; // Torus has a hole in the middle -> smaller volume!
+            shapeVolFactor = 0.58f;
+            dragCoefficient = 0.76f;
+            crossSectionArea = 3.14159f * (torusMajorR + torusMinorR) * (2f * torusMinorR);
+            rollingResistance = 0.032f;
         } else if (shapeType == SHAPE_CAPSULE) {
             boundingRadius = capHalfSeg + capRadius;
             shapeVolFactor = 0.88f;
+            dragCoefficient = 0.42f;
+            crossSectionArea = 3.14159f * capRadius * capRadius;
+            rollingResistance = 0.018f;
         } else {
             boundingRadius = (float) Math.sqrt(coneRadius * coneRadius + coneHalfH * coneHalfH);
             shapeVolFactor = 0.65f;
+            dragCoefficient = 0.50f;
+            crossSectionArea = coneRadius * (2f * coneHalfH);
+            rollingResistance = 0.030f;
         }
 
         displacedWaterMassKg = NEUTRAL_WATER_MASS_KG * s * s * s * shapeVolFactor;
 
         if (isStatic || isKinematic || this.mass <= 1e-5f) {
             this.invMass = 0f;
+            this.inertiaPrincipal.set(0f, 0f, 0f);
             this.invInertiaWorld.set(0f, 0f, 0f);
             updateTransformsAndAABB();
             return;
@@ -125,9 +151,11 @@ public final class RigidBody {
 
         this.invMass = 1.0f / this.mass;
         float r = Math.max(0.15f, boundingRadius * 0.78f);
-        float inertia = 0.42f * this.mass * r * r;
-        float invI = inertia > 1e-5f ? (1.0f / inertia) : 1.0f;
-        this.invInertiaWorld.set(invI, invI, invI);
+        float ix = 0.42f * this.mass * r * r;
+        float iy = (shapeType == SHAPE_CYLINDER || shapeType == SHAPE_CONE) ? 0.5f * this.mass * cylRadius * cylRadius : ix;
+        float iz = ix;
+        inertiaPrincipal.set(Math.max(1e-4f, ix), Math.max(1e-4f, iy), Math.max(1e-4f, iz));
+        this.invInertiaWorld.set(1.0f / inertiaPrincipal.x, 1.0f / inertiaPrincipal.y, 1.0f / inertiaPrincipal.z);
         updateTransformsAndAABB();
     }
 

@@ -1,20 +1,67 @@
 /**
- * AstraForge 3D Mobile Engine — Main Cross-Platform WebGL2 Engine Entry Point (v2.0)
- *  - 5 Selectable 3D Game Maps (Studio, Village Houses, City Downtown, Parkour Ramps, Cyber-City)
- *  - Shape-Accurate 6-Primitive Physics + O(N) Spatial Hash Grid (up to 56 dynamic bodies smoothly)
- *  - Physical Weight (kg) & Realistic Sinking/Floating in 3D Gerstner Wave Water
- *  - Instant "В центр" Hero Return API
+ * AstraForge 3D Unified Engine — Dual-Core Main Engine Entry Point (v2.1.0 ⇄ v3.0.0)
+ *  - Switchable Engine Version: v2.1.0 (Classic Core) and v3.0.0 (Next-Gen Unified Core)
+ *  - FluxPhys™ Multi-Parameter Lightweight Realism Physics (Aero Drag, Wind, Magnus, Gyro, Stiction)
+ *  - AstraSR™ (Spatial-Temporal Super Resolution — DLSS Analogue) & ChronoFrame™ (Frame Generation)
+ *  - 1080p -> 8K PBR Texture Manager + EchoWave™ Realistic 3D Spatial Audio
+ *  - Universal OBJ / FBX / JSON 3D Model Importer + AnimGraph™ Skeletal/Keyframe Animations
+ *  - Adaptive Phone (Touch) & PC (WASD + Mouse Orbit + Hotkeys) Platform Optimization
  */
 import { Vec3, Quat, Mat4, Ray } from './core/math3d.js';
 import { RigidBody, SpringJoint, PhysicsWorld, NEUTRAL_WATER_MASS_KG } from './physics/physicsWorld.js';
-import { CustomTechRegistry, LiteRayTech, HyperOptTech, SimpleFlagTech } from './tech/customTech.js';
-import { WebGL2Renderer } from './renderer/webgl2Renderer.js';
+import {
+  CustomTechRegistry,
+  LiteRayTech,
+  AstraSRTech,
+  ChronoFrameTech,
+  HyperOptTech,
+  SimpleFlagTech,
+  ASTRASR_MODES,
+  CHRONOFRAME_MODES
+} from './tech/customTech.js';
+import { WebGL2Renderer, CUSTOM_MODEL_MESH_TYPE } from './renderer/webgl2Renderer.js';
 import { MESH_TYPES } from './renderer/meshFactory.js';
 import { MATERIAL_PRESETS, PATTERNS, cloneMaterial } from './renderer/materials.js';
 import { EngineProfiler, serializeSceneToJson } from './tools/engineTools.js';
-import { WorldMapManager, MAP_TYPES, MAP_NAMES } from './world/worldMapManager.js';
+import { WorldMapManager, BackgroundTrafficManager, MAP_TYPES, MAP_NAMES, TRAFFIC_LOAD_NAMES } from './world/worldMapManager.js';
+import { HighResTextureManager, TEXTURE_RES_TIERS, TEXTURE_PRESETS } from './assets/textureManager.js';
+import { SpatialAudioEngine } from './audio/spatialAudio.js';
+import {
+  ANIM_MODES,
+  AnimationController,
+  loadModelFromFile,
+  getBuiltInSampleModel,
+  parseObjModel,
+  parseFbxModel,
+  parseJsonModel
+} from './models/modelLoader.js';
 
-export { MESH_TYPES, MATERIAL_PRESETS, MAP_TYPES, MAP_NAMES, NEUTRAL_WATER_MASS_KG, cloneMaterial, serializeSceneToJson };
+export {
+  MESH_TYPES,
+  CUSTOM_MODEL_MESH_TYPE,
+  MATERIAL_PRESETS,
+  MAP_TYPES,
+  MAP_NAMES,
+  TRAFFIC_LOAD_NAMES,
+  ASTRASR_MODES,
+  CHRONOFRAME_MODES,
+  TEXTURE_RES_TIERS,
+  TEXTURE_PRESETS,
+  ANIM_MODES,
+  NEUTRAL_WATER_MASS_KG,
+  cloneMaterial,
+  serializeSceneToJson,
+  parseObjModel,
+  parseFbxModel,
+  parseJsonModel
+};
+
+function materialSoundClassForPreset(presetIndex) {
+  if (presetIndex === 0 || presetIndex === 1) return 0; // Mirror / Gold -> Metal Bell
+  if (presetIndex === 2 || presetIndex === 3 || presetIndex === 7) return 1; // Glass / Ruby / Holo -> Crystal
+  if (presetIndex === 4) return 2; // Marble -> Stone
+  return 3; // Ceramic / Carbon -> Matte Knock
+}
 
 export class Entity3D {
   constructor(id, name, meshType, material) {
@@ -40,7 +87,7 @@ export class Entity3D {
   getBoundingRadius() {
     if (this.rigidBody) return this.rigidBody.boundingRadius;
     const s = Math.max(this.scale.x, this.scale.y, this.scale.z);
-    return (this.meshType === MESH_TYPES.CUBE ? 0.68 : 0.62) * s;
+    return (this.meshType === MESH_TYPES.CUBE ? 0.68 : 0.68) * s;
   }
 }
 
@@ -51,20 +98,34 @@ export class AstraForgeEngine {
     if (!gl) throw new Error('WebGL2 is required for AstraForge 3D Engine.');
     this.gl = gl;
 
+    // Dual-Version Core State ('3.0.0' or '2.1.0')
+    this.engineVersion = '3.0.0';
+    // Adaptive Platform ('mobile' or 'pc')
+    const isLikelyMobile = (window.innerWidth < 860) || ('ontouchstart' in window && window.innerWidth < 1024);
+    this.platformMode = isLikelyMobile ? 'mobile' : 'pc';
+
     this.entities = [];
     this.nextId = 1;
     this.physics = new PhysicsWorld();
     this.worldMap = new WorldMapManager();
+    this.trafficManager = new BackgroundTrafficManager();
     this.renderer = new WebGL2Renderer(gl);
+    this.textureManager = new HighResTextureManager(gl);
+    this.audio = new SpatialAudioEngine();
+    this.animController = new AnimationController();
     this.profiler = new EngineProfiler();
     this.techRegistry = new CustomTechRegistry();
 
     this.liteRay = new LiteRayTech();
+    this.astraSR = new AstraSRTech();
+    this.chronoFrame = new ChronoFrameTech();
     this.hyperOpt = new HyperOptTech();
     this.nanoGI = new SimpleFlagTech('nanogi', 'NanoGI™', 'u_NanoGIEnabled', true);
     this.microShadow = new SimpleFlagTech('microshadow', 'MicroShadow™', 'u_MicroShadowEnabled', true);
 
     this.techRegistry.register(this.liteRay);
+    this.techRegistry.register(this.astraSR);
+    this.techRegistry.register(this.chronoFrame);
     this.techRegistry.register(this.hyperOpt);
     this.techRegistry.register(this.nanoGI);
     this.techRegistry.register(this.microShadow);
@@ -82,7 +143,12 @@ export class AstraForgeEngine {
       invVP: new Mat4()
     };
 
+    // Desktop PC WASD / QE keyboard state
+    this.keysDown = new Set();
+
     this.currentWeightKg = 2.5;
+    this.currentMaterialIndex = 0;
+    this.loadedModelInfo = null;
     this.maxDynamicBodies = 56;
 
     this.sunAzimuthDeg = 42;
@@ -101,6 +167,36 @@ export class AstraForgeEngine {
     this._qPitch = new Quat();
 
     this._initShowcaseScene();
+  }
+
+  /**
+   * Switches live between Engine v2.1.0 (Classic Core) and Engine v3.0.0 (Unified Next-Gen Core)!
+   */
+  setEngineVersion(versionStr) {
+    this.engineVersion = versionStr === '2.1.0' ? '2.1.0' : '3.0.0';
+    const isV3 = this.engineVersion === '3.0.0';
+    this.physics.fluxPhysEnabled = isV3;
+    if (!isV3) {
+      this.physics.windEnabled = false;
+      if (this.hero && this.hero.meshType === CUSTOM_MODEL_MESH_TYPE) {
+        this.setHeroShape(MESH_TYPES.CUBE);
+      }
+      this.animController.playing = false;
+    } else {
+      this.animController.playing = true;
+    }
+    this.renderer.hasHistory = false;
+    this.physics.wakeAll();
+  }
+
+  setPlatformMode(mode) {
+    this.platformMode = mode === 'mobile' ? 'mobile' : 'pc';
+    if (this.platformMode === 'mobile') {
+      this.hyperOpt.setEnabled(true);
+      this.camera.fov = 50;
+    } else {
+      this.camera.fov = 46;
+    }
   }
 
   registerCustomTech(plugin) {
@@ -166,15 +262,20 @@ export class AstraForgeEngine {
 
   loadMap(mapType) {
     this.worldMap.buildMap(mapType, this);
-    if (mapType !== MAP_TYPES.STUDIO && this.camera.distance < 4.9) {
-      this.camera.distance = 5.5;
+    this.trafficManager.rebuildActors(this.worldMap.currentMap, this.physics.floorY);
+    this.audio.setEnvironmentReverb(this.worldMap.currentMap);
+    if (mapType !== MAP_TYPES.STUDIO) {
+      if (this.camera.distance < 6.4) this.camera.distance = 6.8;
+      if (this.camera.pitch < 0.36) this.camera.pitch = 0.38;
     }
     this.physics.wakeAll();
   }
 
-  /**
-   * Returns the main Hero Object back to the exact center of the scene (0, y, 0).
-   */
+  setTrafficLoadLevel(level) {
+    this.trafficManager.loadLevel = Math.max(0, Math.min(3, level | 0));
+    this.trafficManager.rebuildActors(this.worldMap.currentMap, this.physics.floorY);
+  }
+
   resetHeroToCenter() {
     const spawnY = this.physics.gravityEnabled ? 0.85 : 0.15;
     this.hero.position.set(0, spawnY, 0);
@@ -189,14 +290,64 @@ export class AstraForgeEngine {
 
   setHeroShape(meshType) {
     this.hero.meshType = meshType;
+    if (meshType !== CUSTOM_MODEL_MESH_TYPE) {
+      this.loadedModelInfo = null;
+    }
+    const physShape = meshType === CUSTOM_MODEL_MESH_TYPE ? MESH_TYPES.CONE : meshType;
     const wasKin = this.hero.rigidBody.isKinematic;
-    this.hero.rigidBody.configureShapeAndMass(meshType, this.currentWeightKg, this.hero.scale.x);
+    this.hero.rigidBody.configureShapeAndMass(physShape, this.currentWeightKg, this.hero.scale.x);
     this.hero.rigidBody.setKinematic(wasKin);
     this.hero.rigidBody.wakeUp();
   }
 
+  async loadCustomModelFile(file) {
+    const meshData = await loadModelFromFile(file);
+    this._applyLoadedModelData(meshData, file.name);
+    return this.loadedModelInfo;
+  }
+
+  async loadSampleModel(kind, displayName) {
+    const meshData = await getBuiltInSampleModel(kind);
+    this._applyLoadedModelData(meshData, displayName || kind);
+    return this.loadedModelInfo;
+  }
+
+  _applyLoadedModelData(meshData, label) {
+    this.renderer.setCustomHeroMesh(meshData);
+    this.hero.meshType = CUSTOM_MODEL_MESH_TYPE;
+    const wasKin = this.hero.rigidBody.isKinematic;
+    this.hero.rigidBody.configureShapeAndMass(MESH_TYPES.CONE, this.currentWeightKg, this.hero.scale.x);
+    this.hero.rigidBody.setKinematic(wasKin);
+    this.animController.setClips(meshData.animations || []);
+    this.loadedModelInfo = {
+      name: label,
+      format: meshData.format,
+      vertices: meshData.vertexCount,
+      triangles: meshData.triangleCount,
+      animClips: (meshData.animations || []).length
+    };
+  }
+
   setHeroMaterial(presetIndex) {
+    this.currentMaterialIndex = presetIndex;
     this.hero.material = cloneMaterial(MATERIAL_PRESETS[presetIndex]);
+    if (this.hero.rigidBody) {
+      this.hero.rigidBody.materialSoundClass = materialSoundClassForPreset(presetIndex);
+      // Adjust physical surface hardness & static friction per material for FluxPhys™!
+      if (presetIndex === 0 || presetIndex === 1) {
+        this.hero.rigidBody.surfaceHardness = 0.96;
+        this.hero.rigidBody.staticFriction = 0.42;
+      } else if (presetIndex === 2 || presetIndex === 3) {
+        this.hero.rigidBody.surfaceHardness = 0.98;
+        this.hero.rigidBody.staticFriction = 0.38;
+      } else if (presetIndex === 4) {
+        this.hero.rigidBody.surfaceHardness = 0.88;
+        this.hero.rigidBody.staticFriction = 0.68;
+      } else {
+        this.hero.rigidBody.surfaceHardness = 0.65;
+        this.hero.rigidBody.staticFriction = 0.78;
+      }
+    }
   }
 
   setHeroWeightKg(weightKg) {
@@ -209,8 +360,10 @@ export class AstraForgeEngine {
   setHeroScale(s) {
     const sc = Math.max(0.45, Math.min(1.75, s));
     this.hero.scale.set(sc, sc, sc);
+    this.animController.baseScale = sc;
     const wasKin = this.hero.rigidBody.isKinematic;
-    this.hero.rigidBody.configureShapeAndMass(this.hero.meshType, this.currentWeightKg, sc);
+    const physShape = this.hero.meshType === CUSTOM_MODEL_MESH_TYPE ? MESH_TYPES.CONE : this.hero.meshType;
+    this.hero.rigidBody.configureShapeAndMass(physShape, this.currentWeightKg, sc);
     this.hero.rigidBody.setKinematic(wasKin);
   }
 
@@ -221,7 +374,8 @@ export class AstraForgeEngine {
       this.hero.position.set(0, 0.15, 0);
       this.hero.rigidBody.position.copyFrom(this.hero.position);
     } else {
-      this.hero.rigidBody.configureShapeAndMass(this.hero.meshType, this.currentWeightKg, this.hero.scale.x);
+      const physShape = this.hero.meshType === CUSTOM_MODEL_MESH_TYPE ? MESH_TYPES.CONE : this.hero.meshType;
+      this.hero.rigidBody.configureShapeAndMass(physShape, this.currentWeightKg, this.hero.scale.x);
       this.hero.rigidBody.position.copyFrom(this.hero.position);
       this.hero.rigidBody.rotation.copyFrom(this.hero.rotation);
       this.hero.rigidBody.wakeUp();
@@ -241,8 +395,9 @@ export class AstraForgeEngine {
     for (let k = 0; k < count && dynCount < this.maxDynamicBodies; k++) {
       this._spawnIdx++;
       dynCount++;
-      const shape = this._spawnIdx % 6; // All 6 shapes with exact shape colliders!
-      const mat = cloneMaterial(MATERIAL_PRESETS[(this._spawnIdx * 2) % MATERIAL_PRESETS.length]);
+      const shape = this._spawnIdx % 6;
+      const matIdx = (this._spawnIdx * 2) % MATERIAL_PRESETS.length;
+      const mat = cloneMaterial(MATERIAL_PRESETS[matIdx]);
       const e = new Entity3D(this.nextId++, 'DynBody' + this._spawnIdx, shape, mat);
       e.isDynamicSpawn = true;
       const sc = 0.42;
@@ -256,6 +411,7 @@ export class AstraForgeEngine {
       const rb = new RigidBody(e.id, shape, scaledMass, sc);
       rb.position.copyFrom(e.position);
       rb.restitution = 0.56;
+      rb.materialSoundClass = materialSoundClassForPreset(matIdx);
       rb.linearVelocity.set(-Math.cos(ang) * 0.65, 0, -Math.sin(ang) * 0.65);
       rb.angularVelocity.set(1.8, -2.4, 1.3);
       e.rigidBody = rb;
@@ -278,6 +434,7 @@ export class AstraForgeEngine {
       this.liteRay.enabled = false;
       this.hyperOpt.setEnabled(true);
       this.hyperOpt.setManualMaxScale(0.62);
+      this.astraSR.setMode(4); // Performance 50%
       this.nanoGI.enabled = false;
       this.microShadow.enabled = false;
       this.renderer.forcedLodOffset = 2;
@@ -285,13 +442,15 @@ export class AstraForgeEngine {
       this.liteRay.enabled = true;
       this.hyperOpt.setEnabled(true);
       this.hyperOpt.setManualMaxScale(0.76);
+      this.astraSR.setMode(3); // Balanced 58%
       this.nanoGI.enabled = true;
       this.microShadow.enabled = false;
       this.renderer.forcedLodOffset = 1;
     } else if (preset === 'high') {
       this.liteRay.enabled = true;
       this.hyperOpt.setEnabled(true);
-      this.hyperOpt.setManualMaxScale(0.86);
+      this.hyperOpt.setManualMaxScale(0.88);
+      this.astraSR.setMode(2); // Quality 67%
       this.nanoGI.enabled = true;
       this.microShadow.enabled = true;
       this.renderer.forcedLodOffset = 0;
@@ -299,14 +458,15 @@ export class AstraForgeEngine {
       this.liteRay.enabled = true;
       this.hyperOpt.setEnabled(false);
       this.hyperOpt.setManualMaxScale(1.0);
+      this.astraSR.setMode(0); // Native 100%
       this.nanoGI.enabled = true;
       this.microShadow.enabled = true;
       this.renderer.forcedLodOffset = 0;
     }
   }
 
-  onPointerDrag(dx, dy) {
-    if (this.touchMode === 'object') {
+  onPointerDrag(dx, dy, forceCamera = false) {
+    if (!forceCamera && this.touchMode === 'object') {
       this.spinVelY = dx * 0.34;
       this.spinVelX = dy * 0.34;
     } else {
@@ -316,11 +476,40 @@ export class AstraForgeEngine {
   }
 
   onZoom(deltaFactor) {
-    this.camera.distance = Math.max(1.80, Math.min(13.5, this.camera.distance * deltaFactor));
+    this.camera.distance = Math.max(1.50, Math.min(28.0, this.camera.distance * deltaFactor));
+  }
+
+  _updateDesktopWasdCamera(dt) {
+    if (this.keysDown.size === 0) return;
+    const speed = (this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight') ? 11.5 : 5.5) * dt;
+    const fwdX = -Math.sin(this.camera.yaw);
+    const fwdZ = -Math.cos(this.camera.yaw);
+    const rightX = Math.cos(this.camera.yaw);
+    const rightZ = -Math.sin(this.camera.yaw);
+
+    if (this.keysDown.has('KeyW') || this.keysDown.has('ArrowUp')) {
+      this.camera.target.x += fwdX * speed;
+      this.camera.target.z += fwdZ * speed;
+    }
+    if (this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown')) {
+      this.camera.target.x -= fwdX * speed;
+      this.camera.target.z -= fwdZ * speed;
+    }
+    if (this.keysDown.has('KeyD') || this.keysDown.has('ArrowRight')) {
+      this.camera.target.x += rightX * speed;
+      this.camera.target.z += rightZ * speed;
+    }
+    if (this.keysDown.has('KeyA') || this.keysDown.has('ArrowLeft')) {
+      this.camera.target.x -= rightX * speed;
+      this.camera.target.z -= rightZ * speed;
+    }
+    if (this.keysDown.has('KeyE')) this.camera.target.y += speed * 0.75;
+    if (this.keysDown.has('KeyQ')) this.camera.target.y = Math.max(-1.0, this.camera.target.y - speed * 0.75);
   }
 
   step(dt) {
     this.elapsedSec += dt;
+    this._updateDesktopWasdCamera(dt);
 
     if (this.worldMap.currentMap === MAP_TYPES.STUDIO) {
       for (let i = 0; i < this.satellites.length; i++) {
@@ -335,15 +524,29 @@ export class AstraForgeEngine {
       }
     }
 
+    // AnimGraph™ Keyframe & Skeletal Wave Animation (active in v3.0.0)
+    if (this.engineVersion === '3.0.0') {
+      this.animController.update(this.hero, dt, this.physics.floorY, this.physics.gravityEnabled);
+    } else {
+      this.animController.gpuWaveAmp = 0;
+    }
+
     if (this.hero.rigidBody.isKinematic) {
-      let wy = this.spinVelY;
-      const wx = this.spinVelX;
-      if (this.autoRotate && Math.abs(wy) < 0.85 && Math.abs(wx) < 0.35) wy += 0.72;
-      if (Math.abs(wy) > 1e-4 || Math.abs(wx) > 1e-4) {
-        this._qYaw.setAxisAngle(0, 1, 0, wy * dt);
-        this._qPitch.setAxisAngle(1, 0, 0, wx * dt);
-        this.hero.rotation.mulLeft(this._qYaw);
-        this.hero.rotation.mulLeft(this._qPitch);
+      const animDrivingTransform = this.engineVersion === '3.0.0' &&
+        this.animController.playing &&
+        this.animController.mode > 0 &&
+        this.animController.mode !== 4;
+
+      if (!animDrivingTransform) {
+        let wy = this.spinVelY;
+        const wx = this.spinVelX;
+        if (this.autoRotate && Math.abs(wy) < 0.85 && Math.abs(wx) < 0.35) wy += 0.72;
+        if (Math.abs(wy) > 1e-4 || Math.abs(wx) > 1e-4) {
+          this._qYaw.setAxisAngle(0, 1, 0, wy * dt);
+          this._qPitch.setAxisAngle(1, 0, 0, wx * dt);
+          this.hero.rotation.mulLeft(this._qYaw);
+          this.hero.rotation.mulLeft(this._qPitch);
+        }
       }
       this.hero.rigidBody.position.copyFrom(this.hero.position);
       this.hero.rigidBody.rotation.copyFrom(this.hero.rotation);
@@ -363,8 +566,9 @@ export class AstraForgeEngine {
         e.rotation.copyFrom(e.rigidBody.rotation);
       }
     }
+    this.trafficManager.update(dt, this.elapsedSec);
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, this.platformMode === 'mobile' ? 1.75 : 2.0);
     const sw = Math.max(1, Math.floor(this.canvas.clientWidth * dpr));
     const sh = Math.max(1, Math.floor(this.canvas.clientHeight * dpr));
     if (this.canvas.width !== sw || this.canvas.height !== sh) {
@@ -380,12 +584,25 @@ export class AstraForgeEngine {
       this.camera.target.z + this.camera.distance * cp * cy
     );
     this.camera.view.lookAt(this.camera.position, this.camera.target, new Vec3(0, 1, 0));
-    this.camera.proj.perspective((this.camera.fov * Math.PI) / 180, sw / Math.max(1, sh), 0.12, 65.0);
+    this.camera.proj.perspective((this.camera.fov * Math.PI) / 180, sw / Math.max(1, sh), 0.12, 160.0);
     Mat4.multiply(this.camera.proj, this.camera.view, this.camera.vp);
     Mat4.invert(this.camera.vp, this.camera.invVP);
 
+    // Update EchoWave™ 3D Spatial Audio Listener & Drain Physical Collision Acoustics
+    if (this.engineVersion === '3.0.0' && this.audio.enabled) {
+      this.audio.updateListener(this.camera.position, this.camera.target);
+      for (let i = 0; i < this.physics.impactEvents.length; i++) {
+        this.audio.playImpact3D(this.physics.impactEvents[i]);
+      }
+    }
+
     this.techRegistry.updateAll(this, dt);
-    const techMs = this.liteRay.lastCpuMs + this.hyperOpt.lastCpuMs;
+    const techMs =
+      this.liteRay.lastCpuMs +
+      this.hyperOpt.lastCpuMs +
+      this.astraSR.lastCpuMs +
+      this.chronoFrame.lastCpuMs +
+      this.trafficManager.lastCpuMs;
 
     this.renderer.render(this, sw, sh);
     this.profiler.record(

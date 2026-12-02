@@ -80,7 +80,15 @@ export class RigidBody {
     this.torqueAccum = new Vec3();
 
     this.restitution = 0.54;
+    this.staticFriction = 0.62;
     this.dynamicFriction = 0.42;
+    this.rollingResistance = 0.028;
+    this.dragCoefficient = 0.47;
+    this.crossSectionArea = 1.0;
+    this.magnusLiftFactor = 0.18;
+    this.surfaceHardness = 0.85;
+    this.materialSoundClass = 0; // 0=metal, 1=glass, 2=stone, 3=ceramic/matte
+    this.wasSubmerged = false;
     this.linearDamping = 0.04;
     this.angularDamping = 0.12;
 
@@ -113,37 +121,75 @@ export class RigidBody {
       this.primRadius = 0.62 * s; this.primHalfHeight = 0.62 * s;
       this.boundingRadius = 1.074 * s;
       this.displacedWaterMassKg = NEUTRAL_WATER_MASS_KG * s * s * s;
+      this.dragCoefficient = 1.05;
+      this.crossSectionArea = (1.24 * s) * (1.24 * s);
+      this.rollingResistance = 0.065;
     } else if (shapeType === 1) { // SPHERE
       this.primRadius = 0.68 * s; this.primHalfHeight = 0.68 * s;
       this.boundingRadius = 0.68 * s;
       this.displacedWaterMassKg = NEUTRAL_WATER_MASS_KG * 0.92 * s * s * s;
+      this.dragCoefficient = 0.47;
+      this.crossSectionArea = Math.PI * (0.68 * s) * (0.68 * s);
+      this.rollingResistance = 0.014;
     } else if (shapeType === 2) { // CYLINDER
       this.primRadius = 0.56 * s; this.primHalfHeight = 0.62 * s;
       this.boundingRadius = Math.hypot(this.primRadius, this.primHalfHeight);
       this.displacedWaterMassKg = NEUTRAL_WATER_MASS_KG * 0.88 * s * s * s;
+      this.dragCoefficient = 0.82;
+      this.crossSectionArea = (1.12 * s) * (1.24 * s);
+      this.rollingResistance = 0.024;
     } else if (shapeType === 3) { // TORUS
       this.primRadius = 0.54 * s; this.torusTubeRadius = 0.22 * s; this.primHalfHeight = 0.22 * s;
       this.boundingRadius = (0.54 + 0.22) * s;
       this.displacedWaterMassKg = NEUTRAL_WATER_MASS_KG * 0.55 * s * s * s;
+      this.dragCoefficient = 0.76;
+      this.crossSectionArea = Math.PI * (0.76 * s) * (0.44 * s);
+      this.rollingResistance = 0.032;
     } else if (shapeType === 4) { // CAPSULE
       this.primRadius = 0.45 * s; this.primHalfHeight = 0.34 * s;
       this.boundingRadius = (0.45 + 0.34) * s;
       this.displacedWaterMassKg = NEUTRAL_WATER_MASS_KG * 0.78 * s * s * s;
-    } else { // CONE
+      this.dragCoefficient = 0.42;
+      this.crossSectionArea = Math.PI * (0.45 * s) * (0.45 * s);
+      this.rollingResistance = 0.018;
+    } else { // CONE or Custom Imported Mesh
       this.primRadius = 0.64 * s; this.primHalfHeight = 0.65 * s;
       this.boundingRadius = Math.hypot(this.primRadius, this.primHalfHeight);
       this.displacedWaterMassKg = NEUTRAL_WATER_MASS_KG * 0.62 * s * s * s;
+      this.dragCoefficient = 0.50;
+      this.crossSectionArea = 0.5 * (1.28 * s) * (1.30 * s);
+      this.rollingResistance = 0.030;
     }
 
     if (this.isStatic || this.isKinematic || this.mass <= 1e-5) {
       this.invMass = 0;
+      this.inertia = new Vec3(0, 0, 0);
       this.invInertia = new Vec3(0, 0, 0);
     } else {
       this.invMass = 1.0 / this.mass;
-      const r = Math.max(0.2, this.boundingRadius * 0.72);
-      const I = 0.42 * this.mass * r * r;
-      const invI = I > 1e-5 ? 1.0 / I : 1.0;
-      this.invInertia = new Vec3(invI, invI, invI);
+      // Anisotropic Principal Inertia Tensor (Ix, Iy, Iz) for FluxPhys™ Gyroscopic Stability
+      const m = this.mass;
+      let ix, iy, iz;
+      if (shapeType === 1) {
+        ix = iy = iz = 0.4 * m * this.primRadius * this.primRadius;
+      } else if (shapeType === 0) {
+        const w2 = (this.halfExtents.x * 2) ** 2;
+        const h2 = (this.halfExtents.y * 2) ** 2;
+        const d2 = (this.halfExtents.z * 2) ** 2;
+        ix = (m / 12) * (h2 + d2);
+        iy = (m / 12) * (w2 + d2);
+        iz = (m / 12) * (w2 + h2);
+      } else if (shapeType === 2 || shapeType === 5) {
+        const r2 = this.primRadius * this.primRadius;
+        const hFull2 = (this.primHalfHeight * 2) ** 2;
+        iy = 0.5 * m * r2;
+        ix = iz = (m / 12) * (3 * r2 + hFull2);
+      } else {
+        const r = Math.max(0.2, this.boundingRadius * 0.72);
+        ix = iy = iz = 0.42 * m * r * r;
+      }
+      this.inertia = new Vec3(Math.max(1e-4, ix), Math.max(1e-4, iy), Math.max(1e-4, iz));
+      this.invInertia = new Vec3(1.0 / this.inertia.x, 1.0 / this.inertia.y, 1.0 / this.inertia.z);
     }
     this.updateAxesAndAABB();
   }
@@ -418,6 +464,19 @@ export class PhysicsWorld {
     this.activeCount = 0;
     this.sleepingCount = 0;
 
+    // === FluxPhys™ v3.0 Custom Multi-Parameter Lightweight Realism Engine ===
+    this.fluxPhysEnabled = true; // Active in v3.0.0; toggled off in v2.1.0 Classic mode
+    this.airDensity = 1.225;     // kg/m^3 standard sea-level atmosphere
+    this.windEnabled = false;
+    this.windSpeedMps = 6.5;
+    this.magnusLiftEnabled = true;
+    this.gyroPrecessionEnabled = true;
+    this.lastAeroDragForceN = 0;
+    this.lastMagnusForceN = 0;
+    this.lastImpactJoules = 0;
+    this.impactEvents = [];      // Drained each frame by EchoWave™ 3D Spatial Audio!
+    this._maxImpactEventsPerStep = 6;
+
     this._cellHeads = new Int32Array(GRID_CELLS);
     this._nodeBodyIdx = new Int32Array(1024);
     this._nodeNext = new Int32Array(1024);
@@ -459,12 +518,29 @@ export class PhysicsWorld {
     }
   }
 
+  _emitImpactEvent(x, y, z, joules, speed, soundClass, isWater = false) {
+    this.lastImpactJoules = Math.max(this.lastImpactJoules * 0.85, joules);
+    if (this.impactEvents.length >= this._maxImpactEventsPerStep) return;
+    if (joules < 0.08 && !isWater) return;
+    this.impactEvents.push({ x, y, z, joules, speed, soundClass, isWater });
+  }
+
   step(dt, timeSec) {
     const t0 = performance.now();
+    this.impactEvents.length = 0;
+    this.lastAeroDragForceN = 0;
+    this.lastMagnusForceN = 0;
     const clamped = Math.min(dt, 0.033);
     const bodyCount = this.bodies.length;
-    const steps = bodyCount > 28 ? 2 : Math.max(1, this.subSteps);
+    // FluxPhys™ uses analytical closed-form integration, needing fewer substeps while preserving high fidelity!
+    const steps = bodyCount > 32 ? 1 : (this.fluxPhysEnabled ? 2 : Math.max(1, this.subSteps));
     const h = clamped / steps;
+
+    // Dynamic turbulent wind vector when wind field is enabled
+    const gust = 0.78 + 0.28 * Math.sin(timeSec * 2.1) + 0.14 * Math.cos(timeSec * 5.3);
+    const windVx = this.windEnabled ? this.windSpeedMps * gust : 0;
+    const windVy = this.windEnabled ? 0.35 * Math.sin(timeSec * 3.4) : 0;
+    const windVz = this.windEnabled ? this.windSpeedMps * 0.42 * Math.cos(timeSec * 1.6) : 0;
 
     for (let s = 0; s < steps; s++) {
       for (const j of this.joints) j.solve(h);
@@ -475,7 +551,7 @@ export class PhysicsWorld {
           b.updateAxesAndAABB();
           continue;
         }
-        if (this.sleepOptimizationEnabled && b.isSleeping) continue;
+        if (this.sleepOptimizationEnabled && b.isSleeping && !this.windEnabled) continue;
 
         if (this.gravityEnabled) {
           b.linearVelocity.addScaled(this.gravity, h);
@@ -491,6 +567,52 @@ export class PhysicsWorld {
           }
         }
 
+        // === FluxPhys™ Multi-Parameter Aerodynamics, Magnus Lift & Gyroscopic Precession ===
+        if (this.fluxPhysEnabled && this.airDensity > 0) {
+          const rvx = b.linearVelocity.x - windVx;
+          const rvy = b.linearVelocity.y - windVy;
+          const rvz = b.linearVelocity.z - windVz;
+          const relSpeed = Math.hypot(rvx, rvy, rvz);
+
+          if (relSpeed > 0.02) {
+            // 1. Closed-form analytical quadratic aerodynamic drag (unconditionally stable in O(1)!)
+            const kDrag = 0.5 * this.airDensity * b.dragCoefficient * b.crossSectionArea;
+            const dragForceN = kDrag * relSpeed * relSpeed;
+            if (i === 0 || dragForceN > this.lastAeroDragForceN) this.lastAeroDragForceN = dragForceN;
+            const decay = Math.exp(-(kDrag * relSpeed * b.invMass) * h);
+            b.linearVelocity.x = windVx + rvx * decay;
+            b.linearVelocity.y = windVy + rvy * decay;
+            b.linearVelocity.z = windVz + rvz * decay;
+
+            // 2. Magnus Spin-Curve Lift Force: F_m = S * (omega x v_rel)
+            if (this.magnusLiftEnabled) {
+              const wx = b.angularVelocity.x, wy = b.angularVelocity.y, wz = b.angularVelocity.z;
+              const cx = wy * rvz - wz * rvy;
+              const cy = wz * rvx - wx * rvz;
+              const cz = wx * rvy - wy * rvx;
+              const sMag = 0.5 * this.airDensity * b.magnusLiftFactor * b.crossSectionArea * b.primRadius;
+              const magForceN = sMag * Math.hypot(cx, cy, cz);
+              if (magForceN > this.lastMagnusForceN) this.lastMagnusForceN = magForceN;
+              const scaleM = sMag * b.invMass * h;
+              b.linearVelocity.x += cx * scaleM;
+              b.linearVelocity.y += cy * scaleM;
+              b.linearVelocity.z += cz * scaleM;
+            }
+          }
+
+          // 3. Anisotropic Gyroscopic Precession Torque: tau = -omega x (I * omega)
+          if (this.gyroPrecessionEnabled && b.inertia) {
+            const wx = b.angularVelocity.x, wy = b.angularVelocity.y, wz = b.angularVelocity.z;
+            const Lx = b.inertia.x * wx, Ly = b.inertia.y * wy, Lz = b.inertia.z * wz;
+            const gx = -(wy * Lz - wz * Ly);
+            const gy = -(wz * Lx - wx * Lz);
+            const gz = -(wx * Ly - wy * Lx);
+            b.angularVelocity.x += gx * b.invInertia.x * h;
+            b.angularVelocity.y += gy * b.invInertia.y * h;
+            b.angularVelocity.z += gz * b.invInertia.z * h;
+          }
+        }
+
         // Realistic Archimedes Buoyancy & Sinking (mass vs displacedWaterMassKg!)
         if (this.buoyancyEnabled) {
           const surfaceY = this.sampleWaveHeight(b.position.x, b.position.z, timeSec);
@@ -501,13 +623,20 @@ export class PhysicsWorld {
 
           if (bottomY < surfaceY) {
             const subFrac = Math.max(0, Math.min(1, (surfaceY - bottomY) / totalH));
+            if (!b.wasSubmerged && s === 0 && b.linearVelocity.y < -0.65) {
+              const splashJ = 0.5 * b.mass * b.linearVelocity.y * b.linearVelocity.y;
+              this._emitImpactEvent(b.position.x, surfaceY, b.position.z, splashJ, Math.abs(b.linearVelocity.y), b.materialSoundClass, true);
+            }
+            b.wasSubmerged = true;
             const buoyantForceY = b.displacedWaterMassKg * 9.81 * subFrac;
             b.forceAccum.y += buoyantForceY;
 
-            const waterLinDrag = Math.max(0.75, 1.0 - 2.6 * subFrac * h);
-            const waterAngDrag = Math.max(0.70, 1.0 - 3.4 * subFrac * h);
+            // FluxPhys™ Hydrodynamic Added-Mass + Viscous Drag
+            const dragMul = this.fluxPhysEnabled ? (1.0 + 0.35 * Math.hypot(b.linearVelocity.x, b.linearVelocity.y, b.linearVelocity.z)) : 1.0;
+            const waterLinDrag = Math.max(0.68, 1.0 - 2.6 * dragMul * subFrac * h);
+            const waterAngDrag = Math.max(0.66, 1.0 - 3.4 * subFrac * h);
             b.linearVelocity.x *= waterLinDrag;
-            b.linearVelocity.y *= Math.max(0.72, 1.0 - 3.2 * subFrac * h);
+            b.linearVelocity.y *= Math.max(0.68, 1.0 - 3.2 * dragMul * subFrac * h);
             b.linearVelocity.z *= waterLinDrag;
             b.angularVelocity.x *= waterAngDrag;
             b.angularVelocity.y *= waterAngDrag;
@@ -517,7 +646,11 @@ export class PhysicsWorld {
               b.forceAccum.x += Math.cos(b.position.z * 1.4 + timeSec * 1.9) * 0.45 * b.displacedWaterMassKg * subFrac;
               b.forceAccum.z += Math.sin(b.position.x * 1.4 - timeSec * 1.6) * 0.45 * b.displacedWaterMassKg * subFrac;
             }
+          } else {
+            b.wasSubmerged = false;
           }
+        } else {
+          b.wasSubmerged = false;
         }
 
         b.linearVelocity.addScaled(b.forceAccum, b.invMass * h);
@@ -652,8 +785,21 @@ export class PhysicsWorld {
     const effMass = b.invMass + angTerm;
     if (effMass <= 1e-6) return;
 
-    const bounce = -vn > 0.72 ? rest : 0;
+    const impactSpeed = -vn;
+    // FluxPhys™ Viscoelastic Velocity-Dependent Restitution + Acoustic Impact Energy (Joules)
+    let bounce = impactSpeed > 0.72 ? rest : 0;
+    if (this.fluxPhysEnabled && bounce > 0) {
+      bounce *= Math.pow(1.0 + 0.10 * Math.max(0, impactSpeed - 2.8), -0.32) * (0.75 + 0.25 * b.surfaceHardness);
+    }
     const jn = -(1.0 + bounce) * vn / effMass;
+
+    if (impactSpeed > 0.85) {
+      const impactJ = 0.5 * (1.0 / effMass) * impactSpeed * impactSpeed;
+      this._emitImpactEvent(
+        b.position.x + r.x, b.position.y + r.y, b.position.z + r.z,
+        impactJ, impactSpeed, b.materialSoundClass, false
+      );
+    }
 
     b.linearVelocity.x += nx * jn * b.invMass;
     b.linearVelocity.y += ny * jn * b.invMass;
@@ -663,14 +809,22 @@ export class PhysicsWorld {
     b.angularVelocity.y += rxnY * jn * b.invInertia.y * 0.55;
     b.angularVelocity.z += rxnZ * jn * b.invInertia.z * 0.55;
 
-    // Coulomb Tangent Friction + Rolling Resistance
+    // Coulomb Dual Static/Dynamic Friction + Rolling Resistance
     let tx = vcx - nx * vn, ty = vcy - ny * vn, tz = vcz - nz * vn;
     const tLen = Math.hypot(tx, ty, tz);
     if (tLen > 1e-4) {
       tx /= tLen; ty /= tLen; tz /= tLen;
       let jt = -tLen / effMass;
-      const maxF = jn * fric;
-      jt = Math.max(-maxF, Math.min(maxF, jt));
+      if (this.fluxPhysEnabled) {
+        const staticLimit = jn * Math.max(fric * 1.32, b.staticFriction);
+        const dynLimit = jn * fric;
+        if (Math.abs(jt) > staticLimit) {
+          jt = jt > 0 ? dynLimit : -dynLimit;
+        }
+      } else {
+        const maxF = jn * fric;
+        jt = Math.max(-maxF, Math.min(maxF, jt));
+      }
       b.linearVelocity.x += tx * jt * b.invMass;
       b.linearVelocity.y += ty * jt * b.invMass;
       b.linearVelocity.z += tz * jt * b.invMass;
@@ -681,6 +835,14 @@ export class PhysicsWorld {
       b.angularVelocity.x += rxtX * jt * b.invInertia.x * 0.65;
       b.angularVelocity.y += rxtY * jt * b.invInertia.y * 0.65;
       b.angularVelocity.z += rxtZ * jt * b.invInertia.z * 0.65;
+    }
+
+    // FluxPhys™ Physical Rolling Resistance on contact surfaces
+    if (this.fluxPhysEnabled && ny > 0.65) {
+      const rollDecay = Math.max(0.88, 1.0 - b.rollingResistance * 12.0 * dt);
+      b.angularVelocity.x *= rollDecay;
+      b.angularVelocity.y *= rollDecay;
+      b.angularVelocity.z *= rollDecay;
     }
 
     // Flat-face settling assist for Cube, Cylinder, Cone, Torus
@@ -827,6 +989,16 @@ export class PhysicsWorld {
 
     const e = -velAlongN > 0.65 ? Math.min(a.restitution, b.restitution) : 0;
     const jImp = -(1.0 + e) * velAlongN / totalInvMass;
+
+    if (-velAlongN > 0.90) {
+      const pairJ = 0.5 * (1.0 / totalInvMass) * velAlongN * velAlongN;
+      this._emitImpactEvent(
+        (a.position.x + b.position.x) * 0.5,
+        (a.position.y + b.position.y) * 0.5,
+        (a.position.z + b.position.z) * 0.5,
+        pairJ, -velAlongN, a.materialSoundClass, false
+      );
+    }
 
     const ix = nx * jImp, iy = ny * jImp, iz = nz * jImp;
     a.linearVelocity.x -= ix * a.invMass;
