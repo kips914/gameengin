@@ -14,8 +14,9 @@ public final class HighResTextureManager {
     public static final int TIER_8K    = 3;
 
     public static final String[] TIER_LABELS = new String[] { "1080p", "2K QHD", "4K UHD", "8K Ultra" };
-    private static final int[] TIER_W = new int[] { 1920, 2560, 3840, 7680 };
-    private static final int[] TIER_H = new int[] { 1080, 1440, 2160, 4320 };
+    // Power-of-Two hardware-aligned dimensions -> 1-cycle GPU wrap/mipmap addressing on Mali & Adreno!
+    private static final int[] TIER_W = new int[] { 1024, 2048, 4096, 8192 };
+    private static final int[] TIER_H = new int[] { 1024, 2048, 4096, 4096 };
     private static final float[] DETAIL_MUL = new float[] { 1.0f, 1.35f, 2.0f, 3.2f };
 
     public static final String[] STYLE_LABELS = new String[] {

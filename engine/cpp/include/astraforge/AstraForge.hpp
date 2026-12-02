@@ -10,6 +10,7 @@ namespace astraforge {
 
 enum class EngineVersion { V2_1_0 = 210, V3_0_0 = 300 };
 enum class DeviceProfile { PC_Desktop = 0, Mobile_Phone = 1 };
+enum class DlssGeneration { DLSS_1_5 = 15, DLSS_2_0 = 20 };
 enum class AstraSRMode   { Off = 0, DLAA_2_0 = 1, UltraQuality = 1, Quality = 2, Balanced = 3, Performance = 4, UltraPerf = 5 };
 enum class TextureTier   { FHD_1080p = 0, QHD_2K = 1, UHD_4K = 2, Ultra_8K = 3 };
 enum class OpticalPreset { MirrorChrome = 0, CrystalGlass = 1, DiamondPrism = 2, EmeraldGlass = 3 };
@@ -68,6 +69,8 @@ public:
     EngineVersion version() const { return version_; }
 
     void setDeviceProfile(DeviceProfile dev);
+    void setDlssGeneration(DlssGeneration gen) { dlssGen_ = gen; }
+    DlssGeneration dlssGeneration() const { return dlssGen_; }
     void setAstraSR(AstraSRMode mode) { srMode_ = mode; }
     void setChronoFrameMultiplier(int mult) { chronoMult_ = (mult < 1 ? 1 : (mult > 3 ? 3 : mult)); }
     void setTextureTier(TextureTier tier) { texTier_ = tier; }
@@ -93,6 +96,7 @@ public:
 private:
     EngineVersion version_;
     DeviceProfile device_;
+    DlssGeneration dlssGen_ = DlssGeneration::DLSS_1_5;
     AstraSRMode srMode_ = AstraSRMode::Quality;
     int chronoMult_ = 2;
     TextureTier texTier_ = TextureTier::Ultra_8K;

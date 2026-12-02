@@ -25,14 +25,19 @@ class DeviceProfile(IntEnum):
     MOBILE = 1
 
 
+class DlssGeneration(IntEnum):
+    DLSS_1_5 = 15      # Good Graphics + Very Strong Optimization (Default)
+    DLSS_2_0 = 20      # Ultra YCoCg TAAU + Sobel RCAS 2.0
+
+
 class AstraSRMode(IntEnum):
     OFF = 0            # 100% Native
-    DLAA_2_0 = 1       # 100% Native + YCoCg TAA + RCAS 2.0
+    DLAA_2_0 = 1       # 75% UltraQ 1.5 / 100% DLAA 2.0
     ULTRA_QUALITY = 1  # Alias
-    QUALITY = 2        # 67% (Astra DLSS 2.0 Quality)
-    BALANCED = 3       # 58% (Astra DLSS 2.0 Balanced)
-    PERFORMANCE = 4    # 50% (Astra DLSS 2.0 Performance)
-    ULTRA_PERF = 5     # 38% (Astra DLSS 2.0 UltraPerf)
+    QUALITY = 2        # 60% DLSS 1.5 / 67% DLSS 2.0
+    BALANCED = 3       # 50% DLSS 1.5 / 58% DLSS 2.0
+    PERFORMANCE = 4    # 42% DLSS 1.5 / 50% DLSS 2.0
+    ULTRA_PERF = 5     # 34% DLSS 1.5 / 38% DLSS 2.0
 
 
 class OpticalMaterial(IntEnum):
@@ -56,8 +61,10 @@ class TextureTier(IntEnum):
     ULTRA_8K = 3
 
 
-SR_SCALES = (1.00, 1.00, 0.67, 0.58, 0.50, 0.38)
-TEX_DIMS = ((1920, 1080), (2560, 1440), (3840, 2160), (7680, 4320))
+SR_SCALES_1_5 = (1.00, 0.75, 0.60, 0.50, 0.42, 0.34)
+SR_SCALES_2_0 = (1.00, 1.00, 0.67, 0.58, 0.50, 0.38)
+SR_SCALES = SR_SCALES_1_5
+TEX_DIMS = ((1024, 1024), (2048, 2048), (4096, 4096), (8192, 4096))
 ASTRA_TEX_PRESETS = (
     "none", "carbon_8k", "titanium_scifi", "granite_relief", "calib_grid_8k",
     "damascus_steel", "italian_marble", "oak_parquet", "solar_gold_foil",
@@ -91,6 +98,7 @@ class AstraForgeEngine:
         platform: DeviceProfile = DeviceProfile.PC,
     ) -> None:
         self.platform = platform
+        self.dlss_gen = DlssGeneration.DLSS_1_5
         self.sr_mode = AstraSRMode.BALANCED if platform == DeviceProfile.MOBILE else AstraSRMode.QUALITY
         self.chrono_frame_mult = 2
         self.texture_tier = TextureTier.QHD_2K if platform == DeviceProfile.MOBILE else TextureTier.ULTRA_8K
@@ -149,7 +157,8 @@ class AstraForgeEngine:
 
     def effective_render_scale(self) -> float:
         if self.version == EngineVersion.V3_0_0 and self.sr_mode != AstraSRMode.OFF:
-            return SR_SCALES[int(self.sr_mode)]
+            table = SR_SCALES_2_0 if self.dlss_gen == DlssGeneration.DLSS_2_0 else SR_SCALES_1_5
+            return table[int(self.sr_mode)]
         return 0.78 if self.platform == DeviceProfile.MOBILE else 1.00
 
     def effective_fps(self, native_fps: float = 60.0) -> float:

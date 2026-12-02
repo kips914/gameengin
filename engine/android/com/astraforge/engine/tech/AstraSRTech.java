@@ -4,33 +4,58 @@ import com.astraforge.engine.core.AstraEngine;
 import com.astraforge.engine.graphics.ShaderProgram;
 
 /**
- * AstraSR™ 2.0 — Upgraded Astra DLSS 2.0 for Android OpenGL ES 3.0.
- * Combines 16-phase Halton(2,3) sub-pixel projection jitter, YCoCg neighborhood variance clipping,
- * Sobel 9-tap directional RCAS 2.0 sharpening, and DLAA 2.0 native super-sampling.
+ * AstraSR™ Dual-Generation Super-Resolution (Astra DLSS 1.5 ⚡ & Astra DLSS 2.0 💎):
+ *  - DLSS 1.5 (GEN_1_5): High-Visual-Quality + Extreme GPU Optimization!
+ *    Uses 5-Tap Fast-Cross spatial reconstruction, Luma-Guided AABB anti-ghosting (zero sqrt/YCoCg matrix overhead),
+ *    8-phase Halton(2,3) sub-pixel jitter, Fast-CAS 1.5 micro-edge sharpening, and aggressive pixel savings.
+ *  - DLSS 2.0 (GEN_2_0): Maximum Cinema Ultra TAAU!
+ *    Uses full 9-Tap 3x3 neighborhood YCoCg variance clipping (mu +/- gamma*sigma), Sobel RCAS 2.0, and DLAA 2.0.
  */
 public final class AstraSRTech implements CustomTechModule {
     public static final String ID = "astrasr";
 
-    public static final int MODE_OFF = 0;           // 100% Native (No TAA)
-    public static final int MODE_ULTRA_QUALITY = 1; // DLAA 2.0 (100% + YCoCg AI-Edge)
-    public static final int MODE_QUALITY = 2;       // Quality 2.0 (67% -> 100%)
-    public static final int MODE_BALANCED = 3;      // Balanced 2.0 (58% -> 100%)
-    public static final int MODE_PERFORMANCE = 4;   // Performance 2.0 (50% -> 100%)
-    public static final int MODE_ULTRA_PERF = 5;    // Ultra Perf 2.0 (38% -> 100%)
+    public static final int GEN_DLSS_1_5 = 15; // Good Graphics + Very Strong Optimization (Default!)
+    public static final int GEN_DLSS_2_0 = 20; // Cinema Ultra Quality TAAU
 
-    public static final String[] MODE_NAMES = new String[] {
+    public static final int MODE_OFF = 0;
+    public static final int MODE_ULTRA_QUALITY = 1;
+    public static final int MODE_QUALITY = 2;
+    public static final int MODE_BALANCED = 3;
+    public static final int MODE_PERFORMANCE = 4;
+    public static final int MODE_ULTRA_PERF = 5;
+
+    public static final String[] MODE_NAMES_1_5 = new String[] {
         "Выкл (100%)",
-        "DLAA 2.0 (100%)",
-        "Quality 2 (67%)",
-        "Баланс 2 (58%)",
-        "Perf 2 (50%)",
-        "UltraP 2 (38%)"
+        "UltraQ 1.5 (75%)",
+        "Quality 1.5 (60%)",
+        "Баланс 1.5 (50%)",
+        "Perf 1.5 (42%)",
+        "UltraP 1.5 (34%)"
     };
 
-    private static final float[] SCALES = new float[] { 1.00f, 1.00f, 0.67f, 0.58f, 0.50f, 0.38f };
-    private static final float[] SHARPNESS = new float[] { 0.28f, 0.72f, 0.92f, 0.98f, 1.06f, 1.16f };
-    private static final float[] TEMPORAL = new float[] { 0.00f, 0.22f, 0.26f, 0.30f, 0.34f, 0.38f };
+    public static final String[] MODE_NAMES_2_0 = new String[] {
+        "Выкл (100%)",
+        "DLAA 2.0 (100%)",
+        "Quality 2.0 (67%)",
+        "Баланс 2.0 (58%)",
+        "Perf 2.0 (50%)",
+        "UltraP 2.0 (38%)"
+    };
 
+    // Backwards-compatible alias
+    public static final String[] MODE_NAMES = MODE_NAMES_1_5;
+
+    // DLSS 1.5: Strong pixel savings (-44% to -88% GPU pixels!) + extra crisp Fast-CAS 1.5 compensation
+    private static final float[] SCALES_1_5    = new float[] { 1.00f, 0.75f, 0.60f, 0.50f, 0.42f, 0.34f };
+    private static final float[] SHARPNESS_1_5 = new float[] { 0.30f, 0.86f, 0.98f, 1.08f, 1.16f, 1.24f };
+    private static final float[] TEMPORAL_1_5  = new float[] { 0.00f, 0.20f, 0.24f, 0.27f, 0.30f, 0.33f };
+
+    // DLSS 2.0: Higher native sample density + 9-tap YCoCg statistical TAAU
+    private static final float[] SCALES_2_0    = new float[] { 1.00f, 1.00f, 0.67f, 0.58f, 0.50f, 0.38f };
+    private static final float[] SHARPNESS_2_0 = new float[] { 0.28f, 0.72f, 0.92f, 0.98f, 1.06f, 1.16f };
+    private static final float[] TEMPORAL_2_0  = new float[] { 0.00f, 0.22f, 0.26f, 0.30f, 0.34f, 0.38f };
+
+    private int dlssGeneration = GEN_DLSS_1_5;
     private int mode = MODE_QUALITY;
     private int frameIndex = 0;
     public float jitterX = 0f;
@@ -38,10 +63,32 @@ public final class AstraSRTech implements CustomTechModule {
     private float lastCpuMs = 0.01f;
 
     public String getId() { return ID; }
-    public String getDisplayName() { return "AstraSR™ 2.0 (Astra DLSS 2.0)"; }
-    public String getDescription() { return "YCoCg дисперсионный анти-гостинг + Sobel RCAS 2.0 + DLAA 2.0."; }
+
+    public String getDisplayName() {
+        return dlssGeneration == GEN_DLSS_1_5
+            ? "Astra DLSS 1.5 ⚡ (Сильная оптимизация)"
+            : "Astra DLSS 2.0 💎 (Ультра TAAU)";
+    }
+
+    public String getDescription() {
+        return dlssGeneration == GEN_DLSS_1_5
+            ? "Чёткая графика + сильное ускорение FPS (5-Tap Fast-CAS + Luma Clamp)."
+            : "9-Tap YCoCg дисперсионный анти-гостинг + Sobel RCAS 2.0.";
+    }
+
     public boolean isEnabled() { return mode > 0; }
     public void setEnabled(boolean enabled) { this.mode = enabled ? MODE_QUALITY : MODE_OFF; }
+
+    public int getGeneration() { return dlssGeneration; }
+    public boolean isDlss15() { return dlssGeneration == GEN_DLSS_1_5; }
+
+    public void setGeneration(int gen) {
+        this.dlssGeneration = (gen == GEN_DLSS_2_0) ? GEN_DLSS_2_0 : GEN_DLSS_1_5;
+    }
+
+    public String[] getActiveModeNames() {
+        return dlssGeneration == GEN_DLSS_1_5 ? MODE_NAMES_1_5 : MODE_NAMES_2_0;
+    }
 
     public int getMode() { return mode; }
     public void setMode(int m) {
@@ -49,15 +96,18 @@ public final class AstraSRTech implements CustomTechModule {
     }
 
     public float getScaleForEngine(boolean isV3) {
-        return isV3 ? SCALES[mode] : 1.0f;
+        if (!isV3) return 1.0f;
+        return dlssGeneration == GEN_DLSS_1_5 ? SCALES_1_5[mode] : SCALES_2_0[mode];
     }
 
     public float getSharpnessForEngine(boolean isV3) {
-        return isV3 ? SHARPNESS[mode] : 0.24f;
+        if (!isV3) return 0.28f;
+        return dlssGeneration == GEN_DLSS_1_5 ? SHARPNESS_1_5[mode] : SHARPNESS_2_0[mode];
     }
 
     public float getTemporalBlend(boolean isV3) {
-        return isV3 ? TEMPORAL[mode] : 0.0f;
+        if (!isV3) return 0.0f;
+        return dlssGeneration == GEN_DLSS_1_5 ? TEMPORAL_1_5[mode] : TEMPORAL_2_0[mode];
     }
 
     private static float halton(int index, int base) {
@@ -76,9 +126,11 @@ public final class AstraSRTech implements CustomTechModule {
         long t0 = System.nanoTime();
         frameIndex = (frameIndex + 1) & 4095;
         if (engine.isVersion3() && mode > 0) {
-            int seq = (frameIndex % 16) + 1;
-            jitterX = halton(seq, 2) * 0.85f;
-            jitterY = halton(seq, 3) * 0.85f;
+            int phases = (dlssGeneration == GEN_DLSS_1_5) ? 8 : 16;
+            int seq = (frameIndex % phases) + 1;
+            float spread = (dlssGeneration == GEN_DLSS_1_5) ? 0.78f : 0.85f;
+            jitterX = halton(seq, 2) * spread;
+            jitterY = halton(seq, 3) * spread;
         } else {
             jitterX = 0f;
             jitterY = 0f;

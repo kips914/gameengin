@@ -7,9 +7,11 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -52,7 +54,10 @@ public final class AstraTestSandboxView extends FrameLayout {
 
     private TextView fpsBadgeText;
     private TextView telemetryDetailsText;
+    private TextView dlssTitleLabel;
     private Button versionToggleBtn;
+    private Button topDlssGenBtn;
+    private LinearLayout topQuickRow;
     private LinearLayout bottomDock;
     private ScrollView dockScroll;
     private Button toggleUiBtn;
@@ -60,6 +65,7 @@ public final class AstraTestSandboxView extends FrameLayout {
     private final List<View> v3OnlySections = new ArrayList<View>();
     private final List<Button> tabButtons = new ArrayList<Button>();
     private final List<View> tabPanels = new ArrayList<View>();
+    private final List<Button> dlssGenButtons = new ArrayList<Button>();
 
     private final List<Button> shapeButtons = new ArrayList<Button>();
     private final List<Button> modelButtons = new ArrayList<Button>();
@@ -109,6 +115,7 @@ public final class AstraTestSandboxView extends FrameLayout {
     private boolean flareState = true;
     private boolean dispersionState = true;
     private boolean camShakeState = true;
+    private int activeDlssGen = AstraSRTech.GEN_DLSS_1_5;
 
     private boolean liteRayState = true;
     private boolean hyperOptState = true;
@@ -135,9 +142,9 @@ public final class AstraTestSandboxView extends FrameLayout {
             FrameLayout.LayoutParams.MATCH_PARENT
         ));
 
-        // 2. Top Live FPS + Engine Version Selector (v2.1.0 ⇄ v3.0.0) + "В центр" + Hide UI
-        LinearLayout topHud = buildTopTelemetryBar(context);
-        FrameLayout.LayoutParams topLp = new FrameLayout.LayoutParams(
+        // 2. Top Live FPS + Engine Version Selector (v2.1.0 ⇄ v3.0.0) + Quick DLSS 1.5 + Hide UI
+        final LinearLayout topHud = buildTopTelemetryBar(context);
+        final FrameLayout.LayoutParams topLp = new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.TOP
@@ -149,6 +156,34 @@ public final class AstraTestSandboxView extends FrameLayout {
         bottomDock = buildBottomControlDock(context);
         addView(bottomDock);
         applyAdaptiveDockLayout(getResources().getConfiguration());
+
+        // Safe-Area Inset Handling for Android 14/15/16 Punch-Hole Cameras, Status Bars & Gesture Bars!
+        setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                if (insets == null) return null;
+                int insetTop = insets.getSystemWindowInsetTop();
+                int insetBottom = insets.getSystemWindowInsetBottom();
+                int insetLeft = insets.getSystemWindowInsetLeft();
+                int insetRight = insets.getSystemWindowInsetRight();
+
+                topLp.setMargins(
+                    dp(8) + insetLeft,
+                    Math.max(dp(8), insetTop + dp(4)),
+                    dp(8) + insetRight,
+                    0
+                );
+                topHud.setLayoutParams(topLp);
+
+                if (bottomDock != null && bottomDock.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+                    FrameLayout.LayoutParams bLp = (FrameLayout.LayoutParams) bottomDock.getLayoutParams();
+                    bLp.leftMargin = dp(8) + insetLeft;
+                    bLp.rightMargin = dp(8) + insetRight;
+                    bLp.bottomMargin = Math.max(dp(8), insetBottom + dp(6));
+                    bottomDock.setLayoutParams(bLp);
+                }
+                return insets;
+            }
+        });
 
         selectTab(0);
         highlightGroupButton(shapeButtons, 0);
@@ -225,40 +260,50 @@ public final class AstraTestSandboxView extends FrameLayout {
     }
 
     private LinearLayout buildTopTelemetryBar(Context ctx) {
-        LinearLayout bar = new LinearLayout(ctx);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(7), dp(5), dp(7), dp(5));
-        bar.setBackground(makeRoundedBg(Color.argb(218, 13, 19, 33), Color.argb(135, 56, 189, 248), dp(14)));
+        LinearLayout outer = new LinearLayout(ctx);
+        outer.setOrientation(LinearLayout.VERTICAL);
+        outer.setPadding(dp(8), dp(6), dp(8), dp(6));
+        outer.setBackground(makeRoundedBg(Color.argb(222, 11, 17, 30), Color.argb(145, 56, 189, 248), dp(14)));
+
+        // ROW 1: [FPS Pill] + [Single-Line Telemetry] + [v3.0 ⇄] + [Скрыть] — NEVER wraps or stretches!
+        LinearLayout row1 = new LinearLayout(ctx);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        row1.setGravity(Gravity.CENTER_VERTICAL);
 
         fpsBadgeText = new TextView(ctx);
-        fpsBadgeText.setText("60→120 FPS");
+        fpsBadgeText.setText("60x2 FPS");
+        fpsBadgeText.setSingleLine(true);
+        fpsBadgeText.setMaxLines(1);
+        fpsBadgeText.setIncludeFontPadding(false);
         fpsBadgeText.setTextColor(Color.rgb(52, 211, 153));
-        fpsBadgeText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        fpsBadgeText.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        fpsBadgeText.setPadding(dp(6), dp(4), dp(6), dp(4));
-        fpsBadgeText.setBackground(makeRoundedBg(Color.argb(185, 6, 46, 38), Color.argb(140, 52, 211, 153), dp(8)));
-        bar.addView(fpsBadgeText);
+        fpsBadgeText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        fpsBadgeText.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
+        fpsBadgeText.setPadding(dp(7), dp(4), dp(7), dp(4));
+        fpsBadgeText.setBackground(makeRoundedBg(Color.argb(195, 6, 46, 38), Color.argb(150, 52, 211, 153), dp(8)));
+        row1.addView(fpsBadgeText);
 
         telemetryDetailsText = new TextView(ctx);
-        telemetryDetailsText.setText("v3.0 | AstraSR | Студия");
+        telemetryDetailsText.setText("DLSS 1.5 | -64% GPU | Студия");
+        telemetryDetailsText.setSingleLine(true);
+        telemetryDetailsText.setMaxLines(1);
+        telemetryDetailsText.setEllipsize(TextUtils.TruncateAt.END);
+        telemetryDetailsText.setIncludeFontPadding(false);
         telemetryDetailsText.setTextColor(Color.rgb(203, 213, 225));
-        telemetryDetailsText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f);
-        telemetryDetailsText.setPadding(dp(6), 0, dp(4), 0);
+        telemetryDetailsText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.0f);
+        telemetryDetailsText.setPadding(dp(7), 0, dp(5), 0);
         LinearLayout.LayoutParams midLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f);
-        bar.addView(telemetryDetailsText, midLp);
+        row1.addView(telemetryDetailsText, midLp);
 
-        // Live Engine Version Switcher: v3.0.0 ⇄ v2.1.0!
-        versionToggleBtn = makeCompactButton("v3.0.0 ⇄", true);
+        versionToggleBtn = makeCompactButton("v3.0", true);
         LinearLayout.LayoutParams verLp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, dp(31)
+            LinearLayout.LayoutParams.WRAP_CONTENT, dp(28)
         );
         verLp.rightMargin = dp(4);
         versionToggleBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 isVersion3State = !isVersion3State;
                 final String ver = isVersion3State ? AstraEngine.VERSION_3_0_0 : AstraEngine.VERSION_2_1_0;
-                versionToggleBtn.setText(isVersion3State ? "v3.0.0 ⇄" : "v2.1.0 ⇄");
+                versionToggleBtn.setText(isVersion3State ? "v3.0" : "v2.1");
                 applyButtonAppearance(versionToggleBtn, isVersion3State);
                 for (int i = 0; i < v3OnlySections.size(); i++) {
                     v3OnlySections.get(i).setVisibility(isVersion3State ? View.VISIBLE : View.GONE);
@@ -270,14 +315,60 @@ public final class AstraTestSandboxView extends FrameLayout {
                 });
             }
         });
-        bar.addView(versionToggleBtn, verLp);
+        row1.addView(versionToggleBtn, verLp);
 
-        Button topBlastBtn = makeCompactButton("💥 Взрыв!", true);
-        topBlastBtn.setBackground(makeRoundedBg(Color.rgb(220, 38, 38), Color.rgb(251, 146, 60), dp(10)));
-        LinearLayout.LayoutParams blastTopLp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, dp(31)
+        toggleUiBtn = makeCompactButton("Скрыть", false);
+        LinearLayout.LayoutParams hideLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, dp(28)
         );
-        blastTopLp.rightMargin = dp(4);
+        toggleUiBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                uiVisible = !uiVisible;
+                bottomDock.setVisibility(uiVisible ? View.VISIBLE : View.GONE);
+                if (topQuickRow != null) {
+                    topQuickRow.setVisibility(uiVisible ? View.VISIBLE : View.GONE);
+                }
+                toggleUiBtn.setText(uiVisible ? "Скрыть" : "Меню");
+            }
+        });
+        row1.addView(toggleUiBtn, hideLp);
+        outer.addView(row1);
+
+        // ROW 2: 5 Symmetrical Equal-Width Quick Buttons (DLSS 1.5 | Зеркало | Стекло | Взрыв | Центр)
+        topQuickRow = new LinearLayout(ctx);
+        topQuickRow.setOrientation(LinearLayout.HORIZONTAL);
+        topQuickRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams qRowLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        qRowLp.topMargin = dp(5);
+
+        topDlssGenBtn = makeCompactButton("⚡ DLSS 1.5", true);
+        topDlssGenBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                int nextGen = (activeDlssGen == AstraSRTech.GEN_DLSS_1_5)
+                    ? AstraSRTech.GEN_DLSS_2_0
+                    : AstraSRTech.GEN_DLSS_1_5;
+                applyDlssGenerationFromUi(nextGen);
+            }
+        });
+
+        Button qMirrorBtn = makeCompactButton("🪞 Зеркало", false);
+        qMirrorBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                applyQuickHeroMaterial(0);
+            }
+        });
+
+        Button qGlassBtn = makeCompactButton("💎 Стекло", false);
+        qGlassBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                applyQuickHeroMaterial(1);
+            }
+        });
+
+        Button topBlastBtn = makeCompactButton("💥 Взрыв", true);
+        topBlastBtn.setBackground(makeRoundedBg(Color.rgb(220, 38, 38), Color.rgb(251, 146, 60), dp(9)));
         topBlastBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 if (!gravityState) {
@@ -291,34 +382,66 @@ public final class AstraTestSandboxView extends FrameLayout {
                 });
             }
         });
-        bar.addView(topBlastBtn, blastTopLp);
 
-        Button topCenterBtn = makeCompactButton("В центр", true);
-        LinearLayout.LayoutParams centerLp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, dp(31)
-        );
-        centerLp.rightMargin = dp(4);
+        Button topCenterBtn = makeCompactButton("Центр", false);
         topCenterBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 triggerReturnHeroToCenter();
             }
         });
-        bar.addView(topCenterBtn, centerLp);
 
-        toggleUiBtn = makeCompactButton("Скрыть", false);
-        LinearLayout.LayoutParams hideLp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, dp(31)
-        );
-        toggleUiBtn.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                uiVisible = !uiVisible;
-                bottomDock.setVisibility(uiVisible ? View.VISIBLE : View.GONE);
-                toggleUiBtn.setText(uiVisible ? "Скрыть" : "Меню");
+        Button[] qBtns = new Button[] { topDlssGenBtn, qMirrorBtn, qGlassBtn, topBlastBtn, topCenterBtn };
+        for (int i = 0; i < qBtns.length; i++) {
+            qBtns[i].setPadding(dp(3), 0, dp(3), 0);
+            qBtns[i].setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(28), 1.0f);
+            if (i > 0) lp.leftMargin = dp(4);
+            topQuickRow.addView(qBtns[i], lp);
+        }
+
+        outer.addView(topQuickRow, qRowLp);
+        return outer;
+    }
+
+    private void applyQuickHeroMaterial(final int presetIdx) {
+        highlightGroupButton(materialButtons, presetIdx);
+        final Material chosen = createPresetMaterialByIndex(presetIdx);
+        if (roughnessSeek != null) roughnessSeek.setProgress(Math.round(chosen.roughness * 100f));
+        if (transmissionSeek != null) transmissionSeek.setProgress(Math.round(chosen.transmission * 100f));
+        if (metallicSeek != null) metallicSeek.setProgress(Math.round(chosen.metallic * 100f));
+        glView.queueEvent(new Runnable() {
+            public void run() {
+                glView.engine.setHeroMaterial(chosen);
             }
         });
-        bar.addView(toggleUiBtn, hideLp);
+    }
 
-        return bar;
+    private void applyDlssGenerationFromUi(final int gen) {
+        activeDlssGen = gen;
+        boolean is15 = (gen == AstraSRTech.GEN_DLSS_1_5);
+        highlightGroupButton(dlssGenButtons, is15 ? 0 : 1);
+        if (topDlssGenBtn != null) {
+            topDlssGenBtn.setText(is15 ? "⚡ DLSS 1.5" : "💎 DLSS 2.0");
+            applyButtonAppearance(topDlssGenBtn, true);
+        }
+        String[] labels = is15 ? AstraSRTech.MODE_NAMES_1_5 : AstraSRTech.MODE_NAMES_2_0;
+        for (int i = 0; i < srButtons.size() && i < labels.length; i++) {
+            srButtons.get(i).setText(labels[i]);
+        }
+        if (dlssTitleLabel != null) {
+            dlssTitleLabel.setText(is15
+                ? "Режимы Astra DLSS 1.5 ⚡ (Хорошая графика + Очень сильная оптимизация):"
+                : "Режимы Astra DLSS 2.0 💎 (Ультра сглаживание YCoCg + RCAS 2.0):");
+        }
+        glView.queueEvent(new Runnable() {
+            public void run() {
+                glView.engine.astraSRTech.setGeneration(gen);
+                if (glView.engine.astraSRTech.getMode() == AstraSRTech.MODE_OFF) {
+                    glView.engine.astraSRTech.setMode(AstraSRTech.MODE_QUALITY);
+                }
+                glView.engine.renderer.resetTemporalHistory();
+            }
+        });
     }
 
     private LinearLayout buildBottomControlDock(Context ctx) {
@@ -328,21 +451,25 @@ public final class AstraTestSandboxView extends FrameLayout {
         dock.setBackground(makeRoundedBg(Color.argb(228, 13, 19, 34), Color.argb(120, 71, 85, 105), dp(18)));
 
         TextView hint = new TextView(ctx);
-        hint.setText("Astra DLSS 2.0 • Зеркало и Прозр. Стекло • 2x тап / 💥: Реалистичный Взрыв + Блики!");
+        hint.setText("⚡ DLSS 1.5 • Зеркало и Стекло • 1 палец: вращать • 2x тап: Взрыв!");
+        hint.setSingleLine(true);
+        hint.setMaxLines(1);
+        hint.setEllipsize(TextUtils.TruncateAt.END);
         hint.setTextColor(Color.rgb(148, 163, 184));
-        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.6f);
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
         hint.setGravity(Gravity.CENTER);
         hint.setPadding(0, 0, 0, dp(5));
         dock.addView(hint);
 
         LinearLayout tabRow = new LinearLayout(ctx);
         tabRow.setOrientation(LinearLayout.HORIZONTAL);
-        String[] titles = new String[] { "3D Модели", "Стекло/8K", "💥 VFX", "Карта", "Физика", "DLSS 2" };
+        String[] titles = new String[] { "Фигуры", "Стекло", "💥 VFX", "Карта", "Физика", "DLSS" };
         for (int i = 0; i < titles.length; i++) {
             final int tabIdx = i;
             Button tb = makeCompactButton(titles[i], i == 0);
-            tb.setPadding(dp(2), dp(2), dp(2), dp(2));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(34), 1.0f);
+            tb.setPadding(dp(2), 0, dp(2), 0);
+            tb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.0f);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(32), 1.0f);
             if (i > 0) lp.leftMargin = dp(3);
             tb.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
@@ -355,11 +482,12 @@ public final class AstraTestSandboxView extends FrameLayout {
         dock.addView(tabRow);
 
         dockScroll = new ScrollView(ctx);
+        dockScroll.setVerticalScrollBarEnabled(false);
         LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
-            dp(186)
+            dp(178)
         );
-        scrollLp.topMargin = dp(7);
+        scrollLp.topMargin = dp(6);
 
         FrameLayout panelHost = new FrameLayout(ctx);
         tabPanels.add(buildObjectTab(ctx));
@@ -370,6 +498,7 @@ public final class AstraTestSandboxView extends FrameLayout {
         tabPanels.add(buildGraphicsTab(ctx));
 
         for (int i = 0; i < tabPanels.size(); i++) {
+            tabPanels.get(i).setPadding(dp(2), dp(2), dp(2), dp(14));
             panelHost.addView(tabPanels.get(i));
         }
 
@@ -738,10 +867,10 @@ public final class AstraTestSandboxView extends FrameLayout {
         LinearLayout col = new LinearLayout(ctx);
         col.setOrientation(LinearLayout.VERTICAL);
 
-        Button launchBlastBtn = makeCompactButton("💥 ЗАПУСТИТЬ РЕАЛИСТИЧНЫЙ ВЗРЫВ! (Шар + Волна + Искры + Дым)", true);
-        launchBlastBtn.setBackground(makeRoundedBg(Color.rgb(220, 38, 38), Color.rgb(251, 146, 60), dp(12)));
+        Button launchBlastBtn = makeCompactButton("💥 ЗАПУСТИТЬ ВЗРЫВ! (Огонь + Ударная волна)", true);
+        launchBlastBtn.setBackground(makeRoundedBg(Color.rgb(220, 38, 38), Color.rgb(251, 146, 60), dp(11)));
         LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dp(38)
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(36)
         );
         lLp.bottomMargin = dp(5);
         launchBlastBtn.setOnClickListener(new View.OnClickListener() {
@@ -1236,16 +1365,43 @@ public final class AstraTestSandboxView extends FrameLayout {
         LinearLayout col = new LinearLayout(ctx);
         col.setOrientation(LinearLayout.VERTICAL);
 
-        // v3.0 AstraSR™ (DLSS Analogue) + ChronoFrame™ (Frame Generation) + EchoWave™ 3D Sound
+        // v3.0 Astra DLSS 1.5 ⚡ / DLSS 2.0 💎 + ChronoFrame™ + EchoWave™ 3D Sound
         LinearLayout v3DlssBox = new LinearLayout(ctx);
         v3DlssBox.setOrientation(LinearLayout.VERTICAL);
 
-        v3DlssBox.addView(makeSectionLabel("AstraSR™ 2.0 — Улучшенный Astra DLSS 2.0 (YCoCg + RCAS 2.0):"));
+        v3DlssBox.addView(makeSectionLabel("Версия Astra DLSS (1.5 = Сильная оптимизация | 2.0 = Ультра TAAU):"));
+        LinearLayout genRow = new LinearLayout(ctx);
+        genRow.setOrientation(LinearLayout.HORIZONTAL);
+        genRow.setPadding(0, 0, 0, dp(4));
+
+        Button gen15Btn = makeCompactButton("⚡ DLSS 1.5 (Макс. FPS + Чёткость)", true);
+        gen15Btn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                applyDlssGenerationFromUi(AstraSRTech.GEN_DLSS_1_5);
+            }
+        });
+        Button gen20Btn = makeCompactButton("💎 DLSS 2.0 (Ультра TAAU)", false);
+        gen20Btn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                applyDlssGenerationFromUi(AstraSRTech.GEN_DLSS_2_0);
+            }
+        });
+        dlssGenButtons.add(gen15Btn);
+        dlssGenButtons.add(gen20Btn);
+        LinearLayout.LayoutParams g1Lp = new LinearLayout.LayoutParams(0, dp(34), 1.15f);
+        g1Lp.rightMargin = dp(5);
+        LinearLayout.LayoutParams g2Lp = new LinearLayout.LayoutParams(0, dp(34), 0.85f);
+        genRow.addView(gen15Btn, g1Lp);
+        genRow.addView(gen20Btn, g2Lp);
+        v3DlssBox.addView(genRow);
+
+        dlssTitleLabel = makeSectionLabel("Режимы Astra DLSS 1.5 ⚡ (Хорошая графика + Очень сильная оптимизация):");
+        v3DlssBox.addView(dlssTitleLabel);
         HorizontalScrollView srhsv = new HorizontalScrollView(ctx);
         srhsv.setHorizontalScrollBarEnabled(false);
         LinearLayout srrow = new LinearLayout(ctx);
         srrow.setOrientation(LinearLayout.HORIZONTAL);
-        final String[] srLabels = AstraSRTech.MODE_NAMES;
+        final String[] srLabels = AstraSRTech.MODE_NAMES_1_5;
         for (int i = 0; i < srLabels.length; i++) {
             final int srIdx = i;
             Button sb = makeCompactButton(srLabels[i], i == 2);
@@ -1548,7 +1704,7 @@ public final class AstraTestSandboxView extends FrameLayout {
         String mapName = WorldMapManager.MAP_NAMES[glView.engine.worldMap.currentMap];
 
         if (isV3 && mult > 1) {
-            fpsBadgeText.setText(String.format(Locale.US, "%.0f→%.0f FPS", fps, effFps));
+            fpsBadgeText.setText(String.format(Locale.US, "%.0fx%d=%.0f FPS", fps, mult, effFps));
         } else {
             fpsBadgeText.setText(String.format(Locale.US, "%.0f FPS", fps));
         }
@@ -1561,15 +1717,13 @@ public final class AstraTestSandboxView extends FrameLayout {
             fpsBadgeText.setTextColor(Color.rgb(248, 113, 113));
         }
 
-        String verTag = isV3 ? "v3.0" : "v2.1";
-        String optTag = isV3
-            ? String.format(Locale.US, "SR -%.0f%% | Отсеч:%d", savedGpu, culled)
-            : String.format(Locale.US, "-%.0f%% GPU", savedGpu);
+        String dlssTag = !isV3 ? "v2.1"
+            : (glView.engine.astraSRTech.isDlss15() ? "DLSS 1.5" : "DLSS 2.0");
 
         telemetryDetailsText.setText(String.format(
             Locale.US,
-            "%s | %.1fмс | %s | %s",
-            verTag, ms, mapName, optTag
+            "%s | %.1fмс | -%.0f%% GPU | %s",
+            dlssTag, ms, savedGpu, mapName
         ));
     }
 
@@ -1594,9 +1748,18 @@ public final class AstraTestSandboxView extends FrameLayout {
     private Button makeCompactButton(String text, boolean active) {
         Button b = new Button(getContext());
         b.setAllCaps(false);
+        b.setSingleLine(true);
+        b.setMaxLines(1);
+        b.setEllipsize(TextUtils.TruncateAt.END);
+        b.setIncludeFontPadding(false);
+        b.setGravity(Gravity.CENTER);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
         b.setText(text);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.6f);
-        b.setPadding(dp(9), dp(2), dp(9), dp(2));
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.4f);
+        b.setPadding(dp(8), dp(2), dp(8), dp(2));
         applyButtonAppearance(b, active);
         return b;
     }
@@ -1604,18 +1767,21 @@ public final class AstraTestSandboxView extends FrameLayout {
     private void applyButtonAppearance(Button b, boolean active) {
         if (active) {
             b.setTextColor(Color.rgb(240, 249, 255));
-            b.setBackground(makeRoundedBg(Color.rgb(14, 116, 144), Color.rgb(56, 189, 248), dp(10)));
+            b.setBackground(makeRoundedBg(Color.rgb(14, 116, 144), Color.rgb(56, 189, 248), dp(9)));
         } else {
             b.setTextColor(Color.rgb(203, 213, 225));
-            b.setBackground(makeRoundedBg(Color.argb(190, 30, 41, 59), Color.argb(110, 71, 85, 105), dp(10)));
+            b.setBackground(makeRoundedBg(Color.argb(190, 30, 41, 59), Color.argb(110, 71, 85, 105), dp(9)));
         }
     }
 
     private TextView makeSectionLabel(String text) {
         TextView tv = new TextView(getContext());
         tv.setText(text);
+        tv.setSingleLine(true);
+        tv.setMaxLines(1);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
         tv.setTextColor(Color.rgb(148, 163, 184));
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.0f);
         tv.setPadding(dp(2), dp(4), dp(2), dp(3));
         return tv;
     }

@@ -50,9 +50,10 @@
       <canvas id="glCanvas"></canvas>
 
       <div class="viewport-quickbar">
+        <button class="quick-pill primary" id="btnQuickDlssGen" title="Переключение между супер-оптимизированным Astra DLSS 1.5 и кинематографическим DLSS 2.0">⚡ DLSS 1.5</button>
         <button class="quick-pill primary" id="btnQuickCenter">🎯 В центр</button>
         <button class="quick-pill active" id="btnQuickMirror" title="Честное зеркальное отражение неба, пола, воды и объектов">🪞 Зеркало</button>
-        <button class="quick-pill" id="btnQuickGlass" title="Оптическое прозрачное стекло с преломлением и дисперсией фона">💎 Прозр. Стекло</button>
+        <button class="quick-pill" id="btnQuickGlass" title="Оптическое прозрачное стекло с преломлением и дисперсией фона">💎 Стекло</button>
         <button class="quick-pill danger" id="btnQuickBlast" title="Запустить многослойный реалистичный 3D-взрыв (Пробел / X)">💥 Взрыв!</button>
         <button class="quick-pill" id="btnQuickWater">🌊 Вода 3D: ВЫКЛ</button>
         <button class="quick-pill active" id="btnQuickSound">🔊 3D Звук: ВКЛ</button>
@@ -71,7 +72,7 @@
         <button class="tab" data-tab="tab-vfx">💥 Взрывы/VFX</button>
         <button class="tab" data-tab="tab-map">Карта</button>
         <button class="tab" data-tab="tab-phy">FluxPhys™</button>
-        <button class="tab" data-tab="tab-gfx">Astra DLSS 2</button>
+        <button class="tab" data-tab="tab-gfx">⚡ DLSS 1.5/2</button>
         <button class="tab" data-tab="tab-sfx">3D Звук</button>
         <button class="tab" data-tab="tab-sdk">Код (6 Яз.)</button>
       </div>
@@ -357,17 +358,23 @@
         <div class="info-box" id="HierarchyReadout">Инспектор FluxPhys™ готов...</div>
       </div>
 
-      <!-- TAB 6: ASTRASR 2.0 (ASTRA DLSS 2.0), CHRONOFRAME & HYPEROPT 3.0 -->
+      <!-- TAB 6: ASTRA DLSS 1.5 & 2.0, CHRONOFRAME & HYPEROPT 3.1 -->
       <div class="panel" id="tab-gfx">
         <div class="v3-section">
-          <h3>AstraSR™ 2.0 — Улучшенный Astra DLSS 2.0 (YCoCg + RCAS 2.0)</h3>
+          <h3>Версия Astra DLSS (1.5 = Сильная оптимизация | 2.0 = Ультра TAAU)</h3>
+          <div class="grid-btns" id="dlssGenGrid">
+            <button class="chip active" data-dlssgen="15">⚡ DLSS 1.5 (Сильная оптим. + Чёткость)</button>
+            <button class="chip" data-dlssgen="20">💎 DLSS 2.0 (Ультра YCoCg + RCAS 2.0)</button>
+          </div>
+
+          <h3 id="dlssModesHeading">Режимы Astra DLSS 1.5 ⚡ (Хорошая графика + Максимальный FPS)</h3>
           <div class="grid-btns" id="astraSrGrid">
             <button class="chip" data-sr="0">Выкл (Native 100%)</button>
-            <button class="chip" data-sr="1">✨ DLAA 2.0 (100% AI-Edge)</button>
-            <button class="chip active" data-sr="2">Quality 2.0 (67% → 100%)</button>
-            <button class="chip" data-sr="3">Balanced 2.0 (58% → 100%)</button>
-            <button class="chip" data-sr="4">Performance 2.0 (50%)</button>
-            <button class="chip" data-sr="5">Ultra Perf 2.0 (38%)</button>
+            <button class="chip" data-sr="1">UltraQ 1.5 (75% ⚡)</button>
+            <button class="chip active" data-sr="2">Quality 1.5 (60% ⚡ Реком.)</button>
+            <button class="chip" data-sr="3">Balanced 1.5 (50% ⚡)</button>
+            <button class="chip" data-sr="4">Performance 1.5 (42% ⚡)</button>
+            <button class="chip" data-sr="5">Ultra Perf 1.5 (34% ⚡)</button>
           </div>
 
           <h3>ChronoFrame™ — Генерация кадров (Optical Flow)</h3>

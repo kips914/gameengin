@@ -319,6 +319,9 @@ body.mobile-mode .inspector {
   padding: 7px 4px;
   border-radius: 7px;
   cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .tab.active {
@@ -510,10 +513,47 @@ input[type="range"] {
 @media (max-width: 920px) {
   .workspace {
     grid-template-columns: 1fr;
-    grid-template-rows: 1fr 320px;
+    grid-template-rows: 1fr 290px;
   }
   .inspector {
     border-left: none;
     border-top: 1px solid var(--border-col);
+  }
+  .viewport-quickbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-width: calc(100% - 16px);
+    scrollbar-width: none;
+  }
+  .viewport-quickbar::-webkit-scrollbar {
+    display: none;
+  }
+  .quick-pill {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+}
+
+@media (max-width: 680px) {
+  .topbar {
+    padding: 6px 10px;
+    gap: 6px;
+  }
+  .brand p, #physBadge, #texBadge, #btnFullscreen {
+    display: none;
+  }
+  .brand h1 {
+    font-size: 12.5px;
+  }
+  .ver-btn {
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+  .viewport-hint {
+    font-size: 10px;
+    padding: 4px 10px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }

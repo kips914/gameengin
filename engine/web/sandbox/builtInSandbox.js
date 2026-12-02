@@ -18,17 +18,22 @@ export function mountAstraSandbox(containerOrSelector) {
   const engine = new AstraForgeEngine(canvas);
 
   const bar = document.createElement('div');
-  bar.style.cssText = 'position:absolute;bottom:12px;left:12px;right:12px;display:flex;gap:6px;flex-wrap:wrap;padding:10px;border-radius:14px;background:rgba(13,19,34,0.90);border:1px solid rgba(56,189,248,0.45);font-family:sans-serif;';
+  bar.style.cssText = 'position:absolute;bottom:12px;left:12px;right:12px;display:flex;gap:6px;flex-wrap:nowrap;overflow-x:auto;padding:9px 10px;border-radius:14px;background:rgba(13,19,34,0.92);border:1px solid rgba(56,189,248,0.45);font-family:sans-serif;';
   const mkBtn = (txt, fn) => {
     const b = document.createElement('button');
     b.textContent = txt;
-    b.style.cssText = 'padding:7px 11px;border-radius:8px;border:1px solid #38bdf8;background:#0e7490;color:#fff;font-size:12px;cursor:pointer;';
+    b.style.cssText = 'padding:7px 11px;border-radius:8px;border:1px solid #38bdf8;background:#0e7490;color:#fff;font-size:12px;cursor:pointer;white-space:nowrap;flex-shrink:0;';
     b.onclick = () => { engine.audio.ensureContext(); fn(b); };
     bar.appendChild(b);
     return b;
   };
 
   let expIdx = 0;
+  mkBtn('⚡ DLSS 1.5', (b) => {
+    const nextGen = engine.astraSR.generation === 15 ? 20 : 15;
+    engine.astraSR.setGeneration(nextGen);
+    b.textContent = nextGen === 15 ? '⚡ DLSS 1.5' : '💎 DLSS 2.0';
+  });
   mkBtn('Ядро: v3.0.0', (b) => {
     const next = engine.engineVersion === '3.0.0' ? '2.1.0' : '3.0.0';
     engine.setEngineVersion(next);

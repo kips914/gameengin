@@ -7,14 +7,26 @@
  *  - NanoGI™ & MicroShadow™
  */
 
-export const ASTRASR_MODES = [
+export const ASTRASR_MODES_1_5 = [
+  { id: 0, name: 'Выкл (Native 100%)', scale: 1.00, sharpness: 0.30, temporalBlend: 0.0 },
+  { id: 1, name: 'UltraQ 1.5 (75% ⚡)', scale: 0.75, sharpness: 0.86, temporalBlend: 0.20 },
+  { id: 2, name: 'Quality 1.5 (60% ⚡ Реком.)', scale: 0.60, sharpness: 0.98, temporalBlend: 0.24 },
+  { id: 3, name: 'Balanced 1.5 (50% ⚡)', scale: 0.50, sharpness: 1.08, temporalBlend: 0.27 },
+  { id: 4, name: 'Performance 1.5 (42% ⚡)', scale: 0.42, sharpness: 1.16, temporalBlend: 0.30 },
+  { id: 5, name: 'Ultra Perf 1.5 (34% ⚡)', scale: 0.34, sharpness: 1.24, temporalBlend: 0.33 }
+];
+
+export const ASTRASR_MODES_2_0 = [
   { id: 0, name: 'Выкл (Native 100%)', scale: 1.00, sharpness: 0.28, temporalBlend: 0.0 },
   { id: 1, name: 'DLAA 2.0 (100% + YCoCg)', scale: 1.00, sharpness: 0.72, temporalBlend: 0.22 },
-  { id: 2, name: 'Quality 2.0 / Качество (67%)', scale: 0.67, sharpness: 0.92, temporalBlend: 0.26 },
-  { id: 3, name: 'Balanced 2.0 / Баланс (58%)', scale: 0.58, sharpness: 0.98, temporalBlend: 0.30 },
-  { id: 4, name: 'Performance 2.0 (50%)', scale: 0.50, sharpness: 1.06, temporalBlend: 0.34 },
-  { id: 5, name: 'Ultra Perf 2.0 (38%)', scale: 0.38, sharpness: 1.16, temporalBlend: 0.38 }
+  { id: 2, name: 'Quality 2.0 (67% 💎)', scale: 0.67, sharpness: 0.92, temporalBlend: 0.26 },
+  { id: 3, name: 'Balanced 2.0 (58% 💎)', scale: 0.58, sharpness: 0.98, temporalBlend: 0.30 },
+  { id: 4, name: 'Performance 2.0 (50% 💎)', scale: 0.50, sharpness: 1.06, temporalBlend: 0.34 },
+  { id: 5, name: 'Ultra Perf 2.0 (38% 💎)', scale: 0.38, sharpness: 1.16, temporalBlend: 0.38 }
 ];
+
+// Default mode list export (DLSS 1.5)
+export const ASTRASR_MODES = ASTRASR_MODES_1_5;
 
 export const CHRONOFRAME_MODES = [
   { id: 0, name: 'Выкл (1× Нативный)', multiplier: 1 },
@@ -128,22 +140,37 @@ export class LiteRayTech {
 export class AstraSRTech {
   constructor() {
     this.id = 'astrasr';
-    this.name = 'AstraSR™ 2.0 (Улучшенный Astra DLSS 2.0 — YCoCg + RCAS 2.0)';
-    this.version = '2.0';
-    this.mode = 2; // Default in v3.0: Quality 2.0 (67% -> 100%)
+    this.version = '1.5'; // Default: Astra DLSS 1.5 (Good Graphics + Strong Optimization!)
+    this.generation = 15; // 15 = DLSS 1.5, 20 = DLSS 2.0
+    this.name = 'Astra DLSS 1.5 ⚡ (Хорошая графика + Очень сильная оптимизация)';
+    this.mode = 2; // Quality 1.5 (60% -> 100% = -64% GPU pixels!)
     this.frameIndex = 0;
     this.jitterX = 0;
     this.jitterY = 0;
     this.lastCpuMs = 0;
   }
 
+  setGeneration(gen) {
+    const is20 = (gen === 20 || gen === '2.0');
+    this.generation = is20 ? 20 : 15;
+    this.version = is20 ? '2.0' : '1.5';
+    this.name = is20
+      ? 'Astra DLSS 2.0 💎 (Ультра сглаживание YCoCg + RCAS 2.0)'
+      : 'Astra DLSS 1.5 ⚡ (Хорошая графика + Очень сильная оптимизация)';
+  }
+
+  getActiveModesList() {
+    return this.generation === 20 ? ASTRASR_MODES_2_0 : ASTRASR_MODES_1_5;
+  }
+
   setMode(modeId) {
-    this.mode = Math.max(0, Math.min(ASTRASR_MODES.length - 1, modeId | 0));
+    this.mode = Math.max(0, Math.min(5, modeId | 0));
   }
 
   getActiveConfig(engineVersion = '3.0.0') {
-    if (engineVersion === '2.1.0') return ASTRASR_MODES[0];
-    return ASTRASR_MODES[this.mode] || ASTRASR_MODES[0];
+    const table = this.getActiveModesList();
+    if (engineVersion === '2.1.0') return table[0];
+    return table[this.mode] || table[0];
   }
 
   onUpdate(engine) {
@@ -151,9 +178,11 @@ export class AstraSRTech {
     this.frameIndex = (this.frameIndex + 1) & 4095;
     const cfg = this.getActiveConfig(engine.engineVersion);
     if (cfg.id > 0) {
-      const seq = (this.frameIndex % 16) + 1;
-      this.jitterX = halton(seq, 2) * 0.85;
-      this.jitterY = halton(seq, 3) * 0.85;
+      const phases = this.generation === 15 ? 8 : 16;
+      const spread = this.generation === 15 ? 0.78 : 0.85;
+      const seq = (this.frameIndex % phases) + 1;
+      this.jitterX = halton(seq, 2) * spread;
+      this.jitterY = halton(seq, 3) * spread;
     } else {
       this.jitterX = 0;
       this.jitterY = 0;
@@ -248,7 +277,7 @@ export class HyperOptTech {
     if (engine && engine.engineVersion === '3.0.0' && engine.astraSR) {
       const srCfg = engine.astraSR.getActiveConfig('3.0.0');
       if (srCfg.id > 0) {
-        return Math.max(0.35, Math.min(srCfg.scale, this.manualMaxScale));
+        return Math.max(0.34, Math.min(srCfg.scale, this.manualMaxScale));
       }
     }
     return this.enabled ? this.dynamicScale : this.manualMaxScale;

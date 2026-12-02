@@ -133,9 +133,11 @@ int UnifiedEngine::triggerRealisticExplosion(const Vec3& origin, ExplosionType t
 }
 
 float UnifiedEngine::effectiveRenderScale() const {
-    static const float kScales[6] = {1.00f, 1.00f, 0.67f, 0.58f, 0.50f, 0.38f};
+    static const float kScales15[6] = {1.00f, 0.75f, 0.60f, 0.50f, 0.42f, 0.34f};
+    static const float kScales20[6] = {1.00f, 1.00f, 0.67f, 0.58f, 0.50f, 0.38f};
     if (version_ == EngineVersion::V3_0_0 && srMode_ != AstraSRMode::Off) {
-        return kScales[static_cast<int>(srMode_)];
+        const float* table = (dlssGen_ == DlssGeneration::DLSS_2_0) ? kScales20 : kScales15;
+        return table[static_cast<int>(srMode_)];
     }
     return (device_ == DeviceProfile::Mobile_Phone) ? 0.78f : 1.00f;
 }

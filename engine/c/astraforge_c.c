@@ -3,9 +3,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const float kSrScales[6] = { 1.00f, 1.00f, 0.67f, 0.58f, 0.50f, 0.38f };
-static const int kTexW[4] = { 1920, 2560, 3840, 7680 };
-static const int kTexH[4] = { 1080, 1440, 2160, 4320 };
+static const float kSrScales15[6] = { 1.00f, 0.75f, 0.60f, 0.50f, 0.42f, 0.34f };
+static const float kSrScales20[6] = { 1.00f, 1.00f, 0.67f, 0.58f, 0.50f, 0.38f };
+static const int kTexW[4] = { 1024, 2048, 4096, 8192 };
+static const int kTexH[4] = { 1024, 2048, 4096, 4096 };
 
 static float halton_seq(uint32_t index, uint32_t base) {
     float f = 1.0f, r = 0.0f;
@@ -22,6 +23,7 @@ void af_engine_init(AfEngine* eng, AfEngineVersion ver, AfPlatformProfile platfo
     if (!eng) return;
     memset(eng, 0, sizeof(*eng));
     eng->platform = platform;
+    eng->dlss_gen = AF_DLSS_1_5;
     eng->sr_mode = (platform == AF_PLATFORM_MOBILE) ? AF_SR_BALANCED : AF_SR_QUALITY;
     eng->chrono_frame_mult = 2;
     eng->tex_tier = (platform == AF_PLATFORM_MOBILE) ? AF_TEX_2K : AF_TEX_8K;
@@ -41,6 +43,11 @@ void af_engine_set_version(AfEngine* eng, AfEngineVersion ver) {
     if (eng->version == AF_VERSION_2_1_0) {
         eng->wind_enabled = 0;
     }
+}
+
+void af_engine_set_dlss_gen(AfEngine* eng, AfDlssGeneration gen) {
+    if (!eng) return;
+    eng->dlss_gen = (gen == AF_DLSS_2_0) ? AF_DLSS_2_0 : AF_DLSS_1_5;
 }
 
 void af_engine_set_astra_sr(AfEngine* eng, AfAstraSRMode mode) {
@@ -70,7 +77,7 @@ void af_engine_set_texture_tier(AfEngine* eng, AfTextureTier tier, int* out_w, i
 float af_get_render_scale(const AfEngine* eng) {
     if (!eng) return 1.0f;
     if (eng->version == AF_VERSION_3_0_0 && eng->sr_mode > AF_SR_OFF) {
-        return kSrScales[eng->sr_mode];
+        return (eng->dlss_gen == AF_DLSS_2_0) ? kSrScales20[eng->sr_mode] : kSrScales15[eng->sr_mode];
     }
     return (eng->platform == AF_PLATFORM_MOBILE) ? 0.78f : 1.00f;
 }

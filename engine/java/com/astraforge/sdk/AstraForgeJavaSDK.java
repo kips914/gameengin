@@ -11,10 +11,13 @@ import java.util.Locale;
 public final class AstraForgeJavaSDK {
     public static final String VERSION_2_1_0 = "2.1.0";
     public static final String VERSION_3_0_0 = "3.0.0";
+    public static final int DLSS_GEN_1_5 = 15;
+    public static final int DLSS_GEN_2_0 = 20;
 
-    private static final float[] SR_SCALES = { 1.00f, 1.00f, 0.67f, 0.58f, 0.50f, 0.38f };
-    private static final int[] TEX_W = { 1920, 2560, 3840, 7680 };
-    private static final int[] TEX_H = { 1080, 1440, 2160, 4320 };
+    private static final float[] SR_SCALES_1_5 = { 1.00f, 0.75f, 0.60f, 0.50f, 0.42f, 0.34f };
+    private static final float[] SR_SCALES_2_0 = { 1.00f, 1.00f, 0.67f, 0.58f, 0.50f, 0.38f };
+    private static final int[] TEX_W = { 1024, 2048, 4096, 8192 };
+    private static final int[] TEX_H = { 1024, 2048, 4096, 4096 };
 
     public static final int OPTICAL_MIRROR_CHROME = 0;
     public static final int OPTICAL_CRYSTAL_GLASS = 1;
@@ -38,7 +41,8 @@ public final class AstraForgeJavaSDK {
 
     private String version = VERSION_3_0_0;
     private boolean mobileProfile = false;
-    private int srMode = 2; // Quality (72%)
+    private int dlssGen = DLSS_GEN_1_5;
+    private int srMode = 2; // Quality 1.5 (60%) / Quality 2.0 (67%)
     private int chronoMult = 2;
     private int texTier = 3; // 8K
     private boolean fluxPhys = true;
@@ -84,8 +88,14 @@ public final class AstraForgeJavaSDK {
         this.chronoMult = Math.max(1, Math.min(3, mult));
     }
 
+    public void setDlssGeneration(int gen) {
+        this.dlssGen = (gen == DLSS_GEN_2_0) ? DLSS_GEN_2_0 : DLSS_GEN_1_5;
+    }
+
     public float getEffectiveRenderScale() {
-        if (VERSION_3_0_0.equals(version) && srMode > 0) return SR_SCALES[srMode];
+        if (VERSION_3_0_0.equals(version) && srMode > 0) {
+            return (dlssGen == DLSS_GEN_2_0) ? SR_SCALES_2_0[srMode] : SR_SCALES_1_5[srMode];
+        }
         return mobileProfile ? 0.78f : 1.00f;
     }
 

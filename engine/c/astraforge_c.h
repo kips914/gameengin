@@ -30,13 +30,18 @@ typedef enum {
 } AfPlatformProfile;
 
 typedef enum {
+    AF_DLSS_1_5 = 15, /* Good Graphics + Very Strong Optimization (Default) */
+    AF_DLSS_2_0 = 20  /* Ultra YCoCg TAAU + Sobel RCAS 2.0 */
+} AfDlssGeneration;
+
+typedef enum {
     AF_SR_OFF        = 0, /* 100% Native */
-    AF_SR_DLAA_2_0   = 1, /* 100% DLAA 2.0 (YCoCg + RCAS 2.0) */
+    AF_SR_DLAA_2_0   = 1, /* 75% UltraQ 1.5 / 100% DLAA 2.0 */
     AF_SR_ULTRA_QUAL = 1, /* Alias */
-    AF_SR_QUALITY    = 2, /* 67% Astra DLSS 2.0 Quality */
-    AF_SR_BALANCED   = 3, /* 58% Astra DLSS 2.0 Balanced */
-    AF_SR_PERF       = 4, /* 50% Astra DLSS 2.0 Performance */
-    AF_SR_ULTRA_PERF = 5  /* 38% Astra DLSS 2.0 UltraPerf */
+    AF_SR_QUALITY    = 2, /* 60% DLSS 1.5 / 67% DLSS 2.0 */
+    AF_SR_BALANCED   = 3, /* 50% DLSS 1.5 / 58% DLSS 2.0 */
+    AF_SR_PERF       = 4, /* 42% DLSS 1.5 / 50% DLSS 2.0 */
+    AF_SR_ULTRA_PERF = 5  /* 34% DLSS 1.5 / 38% DLSS 2.0 */
 } AfAstraSRMode;
 
 typedef enum {
@@ -92,6 +97,7 @@ typedef struct {
 typedef struct {
     AfEngineVersion version;
     AfPlatformProfile platform;
+    AfDlssGeneration dlss_gen;
     AfAstraSRMode sr_mode;
     int chrono_frame_mult; /* 1, 2, or 3 */
     AfTextureTier tex_tier;
@@ -121,6 +127,7 @@ typedef struct {
 
 void af_engine_init(AfEngine* eng, AfEngineVersion ver, AfPlatformProfile platform);
 void af_engine_set_version(AfEngine* eng, AfEngineVersion ver);
+void af_engine_set_dlss_gen(AfEngine* eng, AfDlssGeneration gen);
 void af_engine_set_astra_sr(AfEngine* eng, AfAstraSRMode mode);
 void af_engine_set_chrono_frame(AfEngine* eng, int mult);
 void af_engine_set_texture_tier(AfEngine* eng, AfTextureTier tier, int* out_w, int* out_h);

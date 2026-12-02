@@ -589,7 +589,45 @@ btnCloth.addEventListener('click', () => {
   btnCloth.textContent = engine.physics.cloth.enabled ? 'Мягкая ткань (Verlet): ВКЛ' : 'Мягкая ткань (Verlet): ВЫКЛ';
 });
 
-// AstraSR™ 2.0 (Astra DLSS 2.0), ChronoFrame™ (FrameGen) & Graphics Optimization
+// Astra DLSS 1.5 ⚡ & DLSS 2.0 💎 Dual-Generation Selector + ChronoFrame™
+const btnQuickDlssGen = document.getElementById('btnQuickDlssGen');
+const dlssModesHeading = document.getElementById('dlssModesHeading');
+
+function applyDlssGenerationUI(gen) {
+  engine.astraSR.setGeneration(gen);
+  engine.renderer.hasHistory = false;
+  const is15 = engine.astraSR.generation === 15;
+
+  document.querySelectorAll('#dlssGenGrid .chip').forEach((b) => {
+    b.classList.toggle('active', Number(b.dataset.dlssgen) === engine.astraSR.generation);
+  });
+  if (btnQuickDlssGen) {
+    btnQuickDlssGen.textContent = is15 ? '⚡ DLSS 1.5' : '💎 DLSS 2.0';
+  }
+  if (dlssModesHeading) {
+    dlssModesHeading.textContent = is15
+      ? 'Режимы Astra DLSS 1.5 ⚡ (Хорошая графика + Максимальный FPS)'
+      : 'Режимы Astra DLSS 2.0 💎 (Ультра сглаживание YCoCg + RCAS 2.0)';
+  }
+  const modes = engine.astraSR.getActiveModesList();
+  document.querySelectorAll('#astraSrGrid .chip').forEach((b) => {
+    const idx = Number(b.dataset.sr);
+    if (modes[idx]) b.textContent = modes[idx].name;
+    b.classList.toggle('active', idx === engine.astraSR.mode);
+  });
+  refreshSdkCode();
+}
+
+document.querySelectorAll('#dlssGenGrid .chip').forEach((btn) => {
+  btn.addEventListener('click', () => applyDlssGenerationUI(Number(btn.dataset.dlssgen)));
+});
+
+if (btnQuickDlssGen) {
+  btnQuickDlssGen.addEventListener('click', () => {
+    applyDlssGenerationUI(engine.astraSR.generation === 15 ? 20 : 15);
+  });
+}
+
 document.querySelectorAll('#astraSrGrid .chip').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('#astraSrGrid .chip').forEach((b) => b.classList.remove('active'));
@@ -718,6 +756,8 @@ let currentSdkLang = 'cpp';
 function buildSdkSnippet(lang) {
   const ver = engine.engineVersion;
   const mapIdx = engine.worldMap.currentMap;
+  const dlssGen = engine.astraSR.generation === 15 ? 'DLSS_1_5' : 'DLSS_2_0';
+  const dlssNum = engine.astraSR.generation;
   const srMode = engine.astraSR.mode;
   const fgMult = engine.chronoFrame.getMultiplier(ver);
   const texTier = engine.textureManager.currentTierId.toUpperCase();
@@ -728,24 +768,17 @@ function buildSdkSnippet(lang) {
   const modelName = engine.loadedModelInfo ? engine.loadedModelInfo.name : 'hero_mech.fbx';
 
   if (lang === 'cpp') {
-    return `// AstraForge 3D Engine — C++17 SDK (Astra DLSS 2.0 + AstraVFX™ + AstraTex™)
+    return `// AstraForge 3D Engine — C++17 SDK (Astra DLSS 1.5 ⚡ & 2.0 💎 + Lossless Early-Z HDR)
 #include "astraforge/AstraForge.hpp"
 
 int main() {
-    af::EngineConfig cfg;
-    cfg.version      = "${ver}";
-    cfg.astraSRMode  = ${srMode};                       // AstraSR™ 2.0 (YCoCg + RCAS 2.0 DLSS)
-    cfg.chronoFrames = ${fgMult};                       // ChronoFrame™ ${fgMult}x генерация кадров
-    cfg.textureTier  = af::TexTier::Tex_${texTier};     // 1080p..8K PBR + рельеф
-
-    af::AstraEngine engine(cfg);
-    engine.loadMap(${mapIdx});                          // ${MAP_NAMES[mapIdx]}
-    auto hero = engine.loadModel("${modelName}");
-    hero.setMaterial("${matId}");                       // "mirror" или прозрачное "glass"
-    engine.textures().applyLibraryPreset("${texId}");   // Библиотека AstraTex™
-    engine.vfx().setAmbientEffect("${vfxId}");          // Библиотека частиц AstraVFX™
-    engine.vfx().triggerExplosion("${expId}", {0,1,0}); // Реалистичный многослойный взрыв!
-    engine.fluxPhysics().step(1.0f / 60.0f);
+    astraforge::UnifiedEngine engine(astraforge::EngineVersion::V3_0_0);
+    engine.setDlssGeneration(astraforge::DlssGeneration::${dlssGen}); // 1.5 = Сильная оптим. | 2.0 = Ультра
+    engine.setAstraSR(static_cast<astraforge::AstraSRMode>(${srMode}));
+    engine.setChronoFrameMultiplier(${fgMult});         // ChronoFrame™ ${fgMult}x генерация кадров
+    auto hero = engine.importModel("${modelName}", "");
+    engine.triggerRealisticExplosion({0, 1, 0});        // Реалистичный многослойный взрыв!
+    engine.step(1.0f / 60.0f);
     return 0;
 }`;
   }
@@ -754,15 +787,13 @@ int main() {
 #include "astraforge_c.h"
 
 int main(void) {
-    af_engine_t* eng = af_engine_create("${ver}", AF_PLATFORM_${engine.platformMode === 'mobile' ? 'MOBILE' : 'PC'});
-    af_set_astrasr_dlss_v2(eng, ${srMode}, 1);            /* Astra DLSS 2.0 + HDR Bloom */
-    af_set_chrono_framegen(eng, ${fgMult});               /* Генерация кадров ${fgMult}x */
-    af_material_set_optical(eng, "${matId}");             /* mirror / see-through glass */
-    af_texlib_apply(eng, "${texId}", "${texTier}");       /* Библиотека AstraTex™ 1080P..8K */
-    af_vfx_set_ambient(eng, "${vfxId}");                  /* Библиотека эффектов AstraVFX™ */
-    af_vfx_trigger_explosion(eng, "${expId}", 0, 1, 0);   /* Вспышка + шар + волна + искры + дым */
-    af_flux_physics_step(eng, 0.0166f);
-    af_engine_destroy(eng);
+    AfEngine eng;
+    af_engine_init(&eng, AF_VERSION_3_0_0, AF_PLATFORM_${engine.platformMode === 'mobile' ? 'MOBILE' : 'PC'});
+    af_engine_set_dlss_gen(&eng, AF_${dlssGen});        /* Astra DLSS 1.5 ⚡ или DLSS 2.0 💎 */
+    af_engine_set_astra_sr(&eng, (AfAstraSRMode)${srMode});
+    af_engine_set_chrono_frame(&eng, ${fgMult});        /* Генерация кадров ${fgMult}x */
+    af_trigger_realistic_explosion(&eng, (AfVec3){0, 1, 0}, 0);
+    af_engine_step(&eng, 0.0166f);
     return 0;
 }`;
   }
@@ -770,40 +801,36 @@ int main(void) {
     return `// AstraForge 3D Engine — C# SDK (.NET 8 / Unity) (engine/csharp/AstraForgeEngine.cs)
 using AstraForge;
 
-var engine = new AstraEngine(version: "${ver}", platform: PlatformMode.${engine.platformMode === 'mobile' ? 'Mobile' : 'DesktopPC'});
-engine.AstraSR2.QualityMode = ${srMode};                 // Astra DLSS 2.0 (YCoCg + Sobel RCAS)
-engine.ChronoFrame.Multiplier = ${fgMult};               // Генерация кадров ${fgMult}x
-engine.TextureLibrary.Apply("${texId}", "${texTier}");   // Встроенная библиотека AstraTex™
-var hero = engine.LoadModel("${modelName}");
-hero.SetOpticalMaterial("${matId}");                     // Честное зеркало или прозрачное стекло
-engine.EffectsLibrary.SetAmbient("${vfxId}");            // Атмосферные 3D-эффекты и блики
-engine.EffectsLibrary.TriggerExplosion("${expId}");      // Реалистичный взрыв + ударная волна!
-engine.FluxPhysics.Step(1f / 60f);`;
+var engine = new AstraForgeEngine(EngineVersion.V3_0_0, DeviceProfile.${engine.platformMode === 'mobile' ? 'Mobile' : 'PC'});
+engine.DlssVersion = DlssGeneration.${dlssGen};         // Astra DLSS 1.5 ⚡ (Сильная оптим.) / 2.0 💎
+engine.SuperResolution = (AstraSRMode)${srMode};
+engine.ChronoFrameMultiplier = ${fgMult};               // Генерация кадров ${fgMult}x
+engine.HeroOpticalMaterial = OpticalMaterial.CrystalGlass;
+engine.TriggerRealisticExplosion(new Vec3(0, 1, 0));    // Реалистичный взрыв + ударная волна!
+engine.Step(1f / 60f);`;
   }
   if (lang === 'python') {
     return `# AstraForge 3D Engine — Python 3 SDK (engine/python/astraforge/core.py)
-from astraforge import AstraEngine
+from astraforge.core import AstraForgeEngine, DlssGeneration, AstraSRMode
 
-eng = AstraEngine(version="${ver}", platform="${engine.platformMode}")
-eng.enable_astrasr_v2(mode=${srMode}, hdr_bloom=True, lens_flare=True)
-eng.enable_chronoframe(multiplier=${fgMult})
-eng.texture_library.apply("${texId}", resolution="${texTier}")
-hero = eng.load_model("${modelName}", material="${matId}") # mirror / see-through glass
-eng.effects_library.set_ambient("${vfxId}")
-eng.effects_library.trigger_explosion("${expId}", origin=(0.0, 1.1, 0.0))
-eng.flux_physics.step(dt=1/60)`;
+eng = AstraForgeEngine()
+eng.dlss_gen = DlssGeneration.${dlssGen}                # Astra DLSS 1.5 ⚡ / DLSS 2.0 💎
+eng.sr_mode = AstraSRMode(${srMode})
+eng.chrono_frame_mult = ${fgMult}
+eng.trigger_realistic_explosion(origin=(0.0, 1.1, 0.0))
+eng.step(dt=1/60)`;
   }
   if (lang === 'html') {
-    return `<!-- AstraForge 3D Engine — HTML5 / WebGL2 HDR Unified SDK -->
+    return `<!-- AstraForge 3D Engine — HTML5 / WebGL2 R11F_G11F_B10F HDR Unified SDK -->
 <canvas id="viewport" style="width:100vw;height:100vh"></canvas>
 <script type="module">
   import { AstraForgeEngine } from './engine/web/index.js';
   const engine = new AstraForgeEngine(document.getElementById('viewport'));
-  engine.astraSR.setMode(${srMode});                     // Astra DLSS 2.0
+  engine.astraSR.setGeneration(${dlssNum});              // 15 = Astra DLSS 1.5 ⚡ | 20 = DLSS 2.0 💎
+  engine.astraSR.setMode(${srMode});
   engine.setHeroMaterial(${engine.heroMatIndex});        // ${matId} (зеркало / прозр. стекло)
   engine.textureManager.setResolutionTier('${engine.textureManager.currentTierId}');
-  engine.textureManager.setTexturePreset(${engine.textureManager.currentPresetId}); // AstraTex™
-  engine.effectsLibrary.setAmbientPreset(${engine.effectsLibrary.ambientPresetIndex});
+  engine.textureManager.setTexturePreset(${engine.textureManager.currentPresetId}); // AstraTex™ POT
   engine.triggerRealisticExplosion('${expId}');          // Многослойный 3D-взрыв + блики!
 </script>`;
   }
@@ -812,8 +839,9 @@ import com.astraforge.engine.core.AstraEngine;
 
 AstraEngine engine = new AstraEngine();
 engine.setEngineVersion("${ver}");
-engine.astraSRTech.setMode(${srMode});                   // Astra DLSS 2.0 (YCoCg + RCAS 2.0)
-engine.setHeroMaterial(${engine.heroMatIndex});          // Зеркало или прозрачное стекло
+engine.astraSRTech.setGeneration(${dlssNum});            // 15 = Astra DLSS 1.5 ⚡ | 20 = DLSS 2.0 💎
+engine.astraSRTech.setMode(${srMode});
+engine.setHeroMaterial(${engine.heroMatIndex});          // Зеркало или прозрачное стекло`;
 engine.textureManager.setResolutionTier("${texTier}");
 engine.textureManager.setTexturePreset(${engine.textureManager.currentPresetId}); // AstraTex™
 engine.effectsLibrary.setAmbientPreset(${engine.effectsLibrary.ambientPresetIndex});
@@ -882,11 +910,10 @@ function loop(now) {
     }
 
     const srCfg = engine.astraSR.getActiveConfig(engine.engineVersion);
+    const dlssLabel = engine.astraSR.generation === 15 ? 'DLSS 1.5 ⚡' : 'DLSS 2.0 💎';
     document.getElementById('srBadge').textContent =
       engine.engineVersion === '3.0.0'
-        ? (srCfg.id === 1
-            ? `Astra DLAA 2.0 (100% HDR)`
-            : `Astra DLSS 2.0: ${Math.round(srCfg.scale * 100)}% (-${Math.round(engine.hyperOpt.savedPixelPct)}% GPU)`)
+        ? `${dlssLabel}: ${Math.round(srCfg.scale * 100)}% (-${Math.round(engine.hyperOpt.savedPixelPct)}% GPU)`
         : `HyperOpt v2.1: -${Math.round(engine.hyperOpt.savedPixelPct)}% GPU`;
 
     document.getElementById('physBadge').textContent =

@@ -5,10 +5,10 @@
  */
 
 export const TEXTURE_RES_TIERS = [
-  { id: '1080p', label: '1080p FHD (1920×1080)', w: 1920, h: 1080, detailMul: 1.0 },
-  { id: '2k',    label: '2K QHD (2560×1440)',    w: 2560, h: 1440, detailMul: 1.35 },
-  { id: '4k',    label: '4K UHD (3840×2160)',    w: 3840, h: 2160, detailMul: 2.0 },
-  { id: '8k',    label: '8K Ultra (7680×4320)',  w: 7680, h: 4320, detailMul: 3.2 }
+  { id: '1080p', label: '1080p FHD (1024² POT)', w: 1024, h: 1024, detailMul: 1.0 },
+  { id: '2k',    label: '2K QHD (2048² POT)',    w: 2048, h: 2048, detailMul: 1.35 },
+  { id: '4k',    label: '4K UHD (4096² POT)',    w: 4096, h: 4096, detailMul: 2.0 },
+  { id: '8k',    label: '8K Ultra (8192×4096)',  w: 8192, h: 4096, detailMul: 3.2 }
 ];
 
 export const TEXTURE_LIBRARY = [
