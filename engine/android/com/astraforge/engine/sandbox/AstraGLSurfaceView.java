@@ -1,4 +1,4 @@
-package com.astraforge.testapp;
+package com.astraforge.engine.sandbox;
 
 import android.content.Context;
 import android.opengl.GLSurfaceView;
@@ -12,10 +12,10 @@ import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
 
 /**
- * Hardware OpenGL ES 3.0 SurfaceView hosting AstraForge 3D Mobile Engine
- * with 1-finger object/camera rotation, 2-finger pinch zoom, and double-tap physics impulse.
+ * Built-in Hardware OpenGL ES 3.0 SurfaceView included directly inside AstraForge 3D Engine SDK.
+ * Handles 1-finger 360° object/camera rotation, 2-finger pinch zoom, and double-tap physics impulse.
  */
-public final class AstraGLView extends GLSurfaceView implements GLSurfaceView.Renderer {
+public final class AstraGLSurfaceView extends GLSurfaceView implements GLSurfaceView.Renderer {
     public final AstraEngine engine = new AstraEngine();
     private final ScaleGestureDetector pinchDetector;
     private final GestureDetector tapDetector;
@@ -25,7 +25,7 @@ public final class AstraGLView extends GLSurfaceView implements GLSurfaceView.Re
     private float prevTouchY = 0f;
     private boolean isPinching = false;
 
-    public AstraGLView(Context context) {
+    public AstraGLSurfaceView(Context context) {
         super(context);
         this.density = context.getResources().getDisplayMetrics().density;
 
@@ -40,6 +40,7 @@ public final class AstraGLView extends GLSurfaceView implements GLSurfaceView.Re
                 isPinching = true;
                 return true;
             }
+
             public boolean onScale(ScaleGestureDetector detector) {
                 final float factor = detector.getScaleFactor();
                 queueEvent(new Runnable() {
@@ -49,6 +50,7 @@ public final class AstraGLView extends GLSurfaceView implements GLSurfaceView.Re
                 });
                 return true;
             }
+
             public void onScaleEnd(ScaleGestureDetector detector) {
                 isPinching = false;
             }
@@ -62,8 +64,9 @@ public final class AstraGLView extends GLSurfaceView implements GLSurfaceView.Re
                     public void run() {
                         Entity picked = engine.pickEntityAtScreen(tx, ty);
                         if (picked != null && picked.rigidBody != null && !picked.rigidBody.isKinematic) {
-                            picked.rigidBody.applyImpulse(new Vec3(0f, 7.5f, 0f));
-                            picked.rigidBody.angularVelocity.addLocal(3.5f, 5.0f, -2.5f);
+                            float jumpJ = Math.max(6.0f, picked.rigidBody.mass * 5.8f);
+                            picked.rigidBody.applyImpulse(new Vec3(0f, jumpJ, 0f));
+                            picked.rigidBody.angularVelocity.addLocal(3.2f, 4.5f, -2.2f);
                         } else if (engine.heroEntity != null) {
                             engine.touchController.spinVelY += 6.5f;
                             engine.touchController.spinVelX -= 2.2f;
@@ -74,6 +77,7 @@ public final class AstraGLView extends GLSurfaceView implements GLSurfaceView.Re
             }
         });
     }
+
     public boolean onTouchEvent(MotionEvent event) {
         pinchDetector.onTouchEvent(event);
         tapDetector.onTouchEvent(event);
@@ -98,12 +102,15 @@ public final class AstraGLView extends GLSurfaceView implements GLSurfaceView.Re
         }
         return true;
     }
+
     public void onSurfaceCreated(GL10 gl, EGLConfig config) {
-        engine.renderer.onSurfaceCreated();
+        engine.renderer.onSurfaceCreated(engine);
     }
+
     public void onSurfaceChanged(GL10 gl, int width, int height) {
         engine.renderer.onSurfaceChanged(width, height);
     }
+
     public void onDrawFrame(GL10 gl) {
         engine.stepAndRender();
     }

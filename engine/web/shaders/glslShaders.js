@@ -1,5 +1,8 @@
 /**
- * AstraForge 3D Mobile Engine — GLSL ES 3.00 Shaders (WebGL2 & OpenGL ES 3.0 compatible)
+ * AstraForge 3D Mobile Engine — GLSL ES 3.00 Shaders (v2.0)
+ *  - PBR + LiteRay™ (12 Importance-Culled Proxies + Architectural Map Facades + Underwater Caustics)
+ *  - Realistic 3D Gerstner Wave Water Shader (Fresnel, Subsurface Scattering, Caustics, Shoreline Foam)
+ *  - HyperOpt™ Contrast Adaptive Sharpening (CAS) + ACES Filmic Tonemapping
  */
 
 export const SKY_VERT = `#version 300 es
@@ -90,9 +93,12 @@ uniform int u_LiteRayEnabled;
 uniform int u_HyperOptEnabled;
 uniform int u_NanoGIEnabled;
 uniform int u_MicroShadowEnabled;
+uniform int u_BuoyancyWaterEnabled;
+uniform float u_WaterLevelY;
+
 uniform int u_ProxyCount;
-uniform vec4 u_ProxyPosRad[16];
-uniform vec4 u_ProxyColorMeta[16];
+uniform vec4 u_ProxyPosRad[12];
+uniform vec4 u_ProxyColorMeta[12];
 
 const float PI = 3.14159265359;
 
@@ -102,242 +108,426 @@ float hash31(vec3 p) {
   return fract((p.x + p.y) * p.z);
 }
 
-float noise3D(vec3 p) {
-  vec3 i = floor(p);
-  vec3 f = fract(p);
+float noise3(vec3 x) {
+  vec3 i = floor(x);
+  vec3 f = fract(x);
   f = f * f * (3.0 - 2.0 * f);
-  float n000 = hash31(i + vec3(0,0,0));
-  float n100 = hash31(i + vec3(1,0,0));
-  float n010 = hash31(i + vec3(0,1,0));
-  float n110 = hash31(i + vec3(1,1,0));
-  float n001 = hash31(i + vec3(0,0,1));
-  float n101 = hash31(i + vec3(1,0,1));
-  float n011 = hash31(i + vec3(0,1,1));
-  float n111 = hash31(i + vec3(1,1,1));
-  return mix(mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y),
-             mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y), f.z);
+  return mix(
+    mix(mix(hash31(i + vec3(0,0,0)), hash31(i + vec3(1,0,0)), f.x),
+        mix(hash31(i + vec3(0,1,0)), hash31(i + vec3(1,1,0)), f.x), f.y),
+    mix(mix(hash31(i + vec3(0,0,1)), hash31(i + vec3(1,0,1)), f.x),
+        mix(hash31(i + vec3(0,1,1)), hash31(i + vec3(1,1,1)), f.x), f.y), f.z);
 }
 
-vec3 evalSkyEnv(vec3 rd) {
+vec3 evalEnvironment(vec3 rd, float rough) {
   float y = clamp(rd.y, -1.0, 1.0);
-  vec3 zenith = vec3(0.055, 0.14, 0.36);
-  vec3 horizon = vec3(0.45, 0.65, 0.88);
-  vec3 ground = vec3(0.09, 0.10, 0.13);
-  vec3 c = (y >= 0.0) ? mix(horizon, zenith, pow(y, 0.55)) : mix(horizon * 0.45, ground, pow(-y, 0.5));
+  vec3 zenith = vec3(0.055, 0.135, 0.34);
+  vec3 horizon = vec3(0.44, 0.64, 0.88);
+  vec3 ground = vec3(0.07, 0.08, 0.11);
+  vec3 env = (y >= 0.0) ? mix(horizon, zenith, pow(y, 0.55)) : mix(horizon * 0.48, ground, pow(-y, 0.5));
+
+  float specPower = mix(340.0, 8.0, clamp(rough * rough, 0.0, 1.0));
   float sunAmt = max(dot(rd, u_SunDir), 0.0);
-  c += vec3(1.0, 0.74, 0.40) * pow(sunAmt, 10.0) * 0.42;
-  c += vec3(1.0, 0.95, 0.84) * pow(sunAmt, 320.0) * 2.8;
-  return c;
+  env += vec3(1.0, 0.86, 0.68) * pow(sunAmt, specPower) * mix(2.8, 0.28, rough);
+
+  float strip1 = smoothstep(0.84, 0.96, dot(rd, normalize(vec3(-0.6, 0.72, 0.35))));
+  float strip2 = smoothstep(0.88, 0.98, dot(rd, normalize(vec3(0.65, 0.55, -0.45))));
+  env += vec3(0.85, 0.92, 1.0) * (strip1 * 0.55 + strip2 * 0.42) * (1.0 - rough * 0.65);
+  return env;
 }
 
-float traceSoftShadow(vec3 ro, vec3 rd, int ignoreId) {
+float floorChecker(vec2 xz) {
+  vec2 g = floor(xz * 1.25);
+  return mod(g.x + g.y, 2.0);
+}
+
+float waterCaustic(vec2 xz, float t) {
+  float c1 = sin(xz.x * 5.2 + t * 2.4) * cos(xz.y * 4.8 - t * 1.9);
+  float c2 = sin((xz.x + xz.y) * 4.1 - t * 2.1);
+  return pow(clamp(0.5 + 0.5 * (c1 * 0.6 + c2 * 0.4), 0.0, 1.0), 3.0);
+}
+
+float computeSoftShadow(vec3 worldPos, vec3 L) {
   if (u_MicroShadowEnabled == 0) return 1.0;
   float shadow = 1.0;
-  for (int i = 0; i < 16; i++) {
+  for (int i = 0; i < 12; i++) {
     if (i >= u_ProxyCount) break;
-    int pid = int(u_ProxyColorMeta[i].w + 0.5);
-    if (pid == ignoreId) continue;
-    vec3 oc = u_ProxyPosRad[i].xyz - ro;
-    float r = u_ProxyPosRad[i].w;
-    float proj = dot(oc, rd);
-    if (proj <= 0.0) continue;
-    float d2 = dot(oc, oc) - proj * proj;
-    float r2 = r * r;
-    if (d2 < r2) {
-      shadow = min(shadow, 0.12);
-    } else {
-      float penumbra = clamp((sqrt(d2) - r) * 5.5 / max(0.35, proj), 0.0, 1.0);
-      shadow = min(shadow, mix(0.16, 1.0, penumbra));
+    if (int(u_ProxyColorMeta[i].w + 0.5) == u_CurrentEntityId) continue;
+    vec3 oc = u_ProxyPosRad[i].xyz - worldPos;
+    float tProj = dot(oc, L);
+    if (tProj > 0.0) {
+      vec3 closest = oc - L * tProj;
+      float d2 = dot(closest, closest);
+      float rad = u_ProxyPosRad[i].w;
+      float penumbra = smoothstep(rad * 0.62, rad * 1.42, sqrt(d2));
+      shadow = min(shadow, mix(0.18, 1.0, penumbra));
     }
   }
   return shadow;
 }
 
-vec3 evalStudioFloorColor(vec3 p) {
-  vec2 g = floor(p.xz * 1.5);
-  float chk = mod(g.x + g.y, 2.0);
-  vec3 base = mix(vec3(0.16, 0.18, 0.23), vec3(0.30, 0.34, 0.41), chk);
-  vec2 gridLine = abs(fract(p.xz * 1.5 - 0.5) - 0.5) / 0.03;
-  float line = 1.0 - clamp(min(gridLine.x, gridLine.y), 0.0, 1.0);
-  base = mix(base, vec3(0.28, 0.58, 0.92), line * 0.28);
-  float radialFade = clamp(1.0 - length(p.xz) / 8.5, 0.0, 1.0);
-  float sh = traceSoftShadow(p + vec3(0.0, 0.015, 0.0), u_SunDir, -999);
-  vec3 lit = base * (0.35 + 0.75 * max(u_SunDir.y, 0.15) * sh);
-  return mix(vec3(0.12, 0.16, 0.24), lit, radialFade);
-}
-
 vec3 traceLiteRay(vec3 ro, vec3 rd, float rough) {
-  vec3 skyCol = evalSkyEnv(rd);
-  if (u_LiteRayEnabled == 0) {
-    return mix(skyCol, vec3(0.22, 0.28, 0.38), rough * 0.65);
-  }
-  if (u_HyperOptEnabled == 1 && rough > 0.58) {
-    return mix(skyCol, vec3(0.22, 0.28, 0.38), 0.55);
-  }
+  vec3 envCol = evalEnvironment(rd, rough);
+  if (u_LiteRayEnabled == 0) return envCol;
+  if (u_HyperOptEnabled == 1 && rough > 0.62) return envCol;
 
-  float bestT = 1e20;
-  vec3 hitColor = skyCol;
+  float nearestT = 1e8;
+  vec3 hitColor = envCol;
+  bool hitAny = false;
 
-  for (int i = 0; i < 16; i++) {
-    if (i >= u_ProxyCount) break;
-    int pid = int(u_ProxyColorMeta[i].w + 0.5);
-    if (pid == u_CurrentEntityId) continue;
-    vec3 center = u_ProxyPosRad[i].xyz;
-    float rad = u_ProxyPosRad[i].w;
-    vec3 oc = ro - center;
-    float b = dot(oc, rd);
-    float c = dot(oc, oc) - rad * rad;
-    float disc = b * b - c;
-    if (disc > 0.0) {
-      float t = -b - sqrt(disc);
-      if (t > 0.015 && t < bestT) {
-        bestT = t;
-        vec3 hp = ro + rd * t;
-        vec3 hn = normalize(hp - center);
-        vec3 pAlbedo = u_ProxyColorMeta[i].rgb;
-        float ndl = max(dot(hn, u_SunDir), 0.0);
-        vec3 hVec = normalize(u_SunDir - rd);
-        float spec = pow(max(dot(hn, hVec), 0.0), 48.0);
-        hitColor = pAlbedo * (0.28 + 0.85 * ndl) + vec3(1.0, 0.96, 0.9) * spec * 0.55;
+  if (rd.y < -0.001) {
+    float tf = (u_FloorY - ro.y) / rd.y;
+    if (tf > 0.005 && tf < 20.0) {
+      vec3 hp = ro + rd * tf;
+      float radial = length(hp.xz);
+      if (radial < 12.2) {
+        nearestT = tf;
+        hitAny = true;
+        float chk = floorChecker(hp.xz);
+        vec3 fBase = mix(vec3(0.11, 0.13, 0.17), vec3(0.26, 0.29, 0.35), chk);
+        float sh = computeSoftShadow(hp + vec3(0.0, 0.01, 0.0), u_SunDir);
+        float ndl = max(u_SunDir.y, 0.0);
+        hitColor = fBase * (0.25 + 0.85 * ndl * sh);
+        hitColor = mix(hitColor, envCol, smoothstep(7.5, 12.2, radial));
       }
     }
   }
 
-  if (rd.y < -0.002 && u_CurrentEntityId != -100) {
-    float tFloor = (u_FloorY - ro.y) / rd.y;
-    if (tFloor > 0.015 && tFloor < bestT && tFloor < 20.0) {
-      bestT = tFloor;
-      hitColor = evalStudioFloorColor(ro + rd * tFloor);
+  for (int i = 0; i < 12; i++) {
+    if (i >= u_ProxyCount) break;
+    if (int(u_ProxyColorMeta[i].w + 0.5) == u_CurrentEntityId) continue;
+    vec3 center = u_ProxyPosRad[i].xyz;
+    float radius = u_ProxyPosRad[i].w;
+    vec3 oc = ro - center;
+    float b = dot(oc, rd);
+    float c = dot(oc, oc) - radius * radius;
+    float h = b * b - c;
+    if (h > 0.0) {
+      float t = -b - sqrt(h);
+      if (t > 0.005 && t < nearestT) {
+        nearestT = t;
+        hitAny = true;
+        vec3 hp = ro + rd * t;
+        vec3 hn = normalize(hp - center);
+        vec3 pAlb = u_ProxyColorMeta[i].rgb;
+        float diff = max(dot(hn, u_SunDir), 0.0);
+        vec3 secEnv = evalEnvironment(reflect(rd, hn), 0.22);
+        hitColor = pAlb * (0.22 + 0.88 * diff) + secEnv * 0.28;
+      }
     }
   }
 
-  vec3 blurredEnv = evalSkyEnv(normalize(mix(rd, vec3(0.0, 1.0, 0.0), rough * 0.5))) * 0.78;
-  return mix(hitColor, blurredEnv, clamp(rough * 1.25, 0.0, 0.92));
-}
-
-float distGGX(vec3 N, vec3 H, float rough) {
-  float a = rough * rough;
-  float a2 = a * a;
-  float NdotH = max(dot(N, H), 0.0);
-  float denom = (NdotH * NdotH * (a2 - 1.0) + 1.0);
-  return a2 / max(PI * denom * denom, 1e-5);
-}
-
-float geomSchlickGGX(float NdotV, float rough) {
-  float r = rough + 1.0;
-  float k = (r * r) / 8.0;
-  return NdotV / max(NdotV * (1.0 - k) + k, 1e-5);
-}
-
-vec3 fresnelSchlickRoughness(float cosTheta, vec3 F0, float rough) {
-  return F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+  if (!hitAny) return envCol;
+  return mix(hitColor, envCol, clamp(rough * 1.15, 0.0, 0.85));
 }
 
 void main() {
   vec3 N = normalize(v_WorldNormal);
   vec3 V = normalize(u_CamPos - v_WorldPos);
-  float NdotV = max(dot(N, V), 0.001);
+  vec3 L = u_SunDir;
 
   vec3 baseColor = u_Albedo;
-  float rough = clamp(u_Roughness, 0.02, 1.0);
+  float rough = clamp(u_Roughness, 0.015, 1.0);
   float metal = clamp(u_Metallic, 0.0, 1.0);
+  vec3 extraEmissive = vec3(0.0);
 
   if (u_PatternType == 1) {
-    vec2 g = floor(v_WorldPos.xz * 1.5);
-    float chk = mod(g.x + g.y, 2.0);
-    baseColor = mix(vec3(0.15, 0.17, 0.22), vec3(0.28, 0.32, 0.39), chk);
-    vec2 gridLine = abs(fract(v_WorldPos.xz * 1.5 - 0.5) - 0.5) / 0.028;
-    float line = 1.0 - clamp(min(gridLine.x, gridLine.y), 0.0, 1.0);
-    baseColor = mix(baseColor, vec3(0.24, 0.56, 0.95), line * 0.34);
-    float edgeFade = clamp(1.0 - length(v_WorldPos.xz) / 8.2, 0.0, 1.0);
-    rough = mix(0.65, rough, edgeFade);
+    float chk = floorChecker(v_WorldPos.xz);
+    baseColor = mix(vec3(0.10, 0.12, 0.16), u_Albedo, chk);
+    float gridLine = smoothstep(0.04, 0.0, abs(fract(v_WorldPos.x * 1.25) - 0.5))
+                   + smoothstep(0.04, 0.0, abs(fract(v_WorldPos.z * 1.25) - 0.5));
+    baseColor += vec3(0.04, 0.14, 0.24) * clamp(gridLine, 0.0, 1.0) * 0.45;
+    float fade = 1.0 - smoothstep(7.5, 12.4, length(v_WorldPos.xz));
+    rough = mix(0.65, rough, fade);
   } else if (u_PatternType == 2) {
-    float n = noise3D(v_LocalPos * 4.2) + 0.5 * noise3D(v_LocalPos * 8.6);
-    float vein = pow(1.0 - abs(sin((v_LocalPos.x + v_LocalPos.y * 0.7) * 7.5 + n * 4.5)), 5.0);
-    baseColor = mix(baseColor, vec3(0.18, 0.22, 0.29), clamp(vein, 0.0, 0.85));
+    float n = noise3(v_LocalPos * 4.2) + 0.5 * noise3(v_LocalPos * 9.0);
+    float vein = pow(abs(sin((v_LocalPos.x + v_LocalPos.y * 0.7) * 7.5 + n * 4.2)), 6.0);
+    baseColor = mix(u_Albedo, vec3(0.14, 0.16, 0.20), 1.0 - clamp(vein + 0.35, 0.0, 1.0));
   } else if (u_PatternType == 3) {
-    float groove = sin(v_LocalPos.y * 95.0 + noise3D(v_LocalPos * 18.0) * 2.0) * 0.03;
-    rough = clamp(rough + groove, 0.03, 0.45);
+    float aniso = sin(v_LocalPos.y * 140.0 + v_LocalPos.x * 30.0) * 0.5 + 0.5;
+    rough = clamp(rough + (aniso - 0.5) * 0.08, 0.02, 1.0);
   } else if (u_PatternType == 4) {
-    float phase = NdotV * 6.2831 + u_Time * 1.2;
-    vec3 irid = 0.55 + 0.45 * cos(phase + vec3(0.0, 2.094, 4.188));
-    baseColor = mix(baseColor, irid, 0.78);
+    float ndv = clamp(dot(N, V), 0.0, 1.0);
+    vec3 iri = 0.5 + 0.5 * cos(6.28318 * (ndv * 1.35 + vec3(0.0, 0.33, 0.67)) + u_Time * 0.8);
+    baseColor = mix(u_Albedo, iri, 0.65);
   } else if (u_PatternType == 5) {
-    vec2 cg = abs(fract(v_UV * 12.0 - 0.5) - 0.5) / 0.06;
-    float gl = 1.0 - clamp(min(cg.x, cg.y), 0.0, 1.0);
-    baseColor = mix(vec3(0.05, 0.08, 0.12), u_Albedo, gl);
+    vec2 cell = fract(v_UV * 18.0);
+    float weave = step(0.5, cell.x) == step(0.5, cell.y) ? 1.0 : 0.65;
+    baseColor *= weave;
+    rough = mix(rough, rough + 0.18, 1.0 - weave);
   } else if (u_PatternType == 6) {
-    float w1 = sin(v_WorldPos.x * 4.5 + u_Time * 2.6) * cos(v_WorldPos.z * 4.2 - u_Time * 2.1);
-    N = normalize(N + vec3(w1 * 0.09, 0.0, -w1 * 0.09));
+    float crossPath = min(abs(v_WorldPos.x), abs(v_WorldPos.z));
+    float plaza = length(v_WorldPos.xz);
+    float isStone = 1.0 - smoothstep(0.85, 1.10, crossPath);
+    isStone = max(isStone, 1.0 - smoothstep(2.0, 2.35, plaza));
+    float grassVar = noise3(vec3(v_WorldPos.x * 2.2, 0.0, v_WorldPos.z * 2.2));
+    vec3 grassCol = mix(vec3(0.16, 0.42, 0.18), vec3(0.28, 0.58, 0.24), grassVar);
+    float cobble = floorChecker(v_WorldPos.xz * 2.4) * 0.08;
+    vec3 stoneCol = vec3(0.56 + cobble, 0.53 + cobble, 0.48 + cobble);
+    baseColor = mix(grassCol, stoneCol, isStone);
+    rough = mix(0.78, 0.52, isStone);
+  } else if (u_PatternType == 7) {
+    float ax = abs(v_WorldPos.x);
+    float az = abs(v_WorldPos.z);
+    float inRoadX = 1.0 - smoothstep(1.55, 1.62, ax);
+    float inRoadZ = 1.0 - smoothstep(1.55, 1.62, az);
+    float isRoad = max(inRoadX, inRoadZ);
+    vec3 asphalt = vec3(0.11, 0.12, 0.15);
+    vec3 sidewalk = vec3(0.36, 0.38, 0.42);
+    baseColor = mix(sidewalk, asphalt, isRoad);
+    float dashZ = step(0.45, fract(v_WorldPos.z * 0.9)) * (1.0 - smoothstep(0.05, 0.08, ax)) * step(1.65, az);
+    float dashX = step(0.45, fract(v_WorldPos.x * 0.9)) * (1.0 - smoothstep(0.05, 0.08, az)) * step(1.65, ax);
+    baseColor = mix(baseColor, vec3(0.96, 0.80, 0.22), clamp(dashZ + dashX, 0.0, 1.0));
+    rough = mix(0.62, 0.34, isRoad);
+  } else if (u_PatternType == 8 || u_PatternType == 9) {
+    bool isWall = abs(N.y) < 0.45;
+    if (isWall) {
+      float horizCoord = abs(N.x) > 0.5 ? v_WorldPos.z : v_WorldPos.x;
+      vec2 wCell = fract(vec2(horizCoord * 2.2, (v_WorldPos.y - u_FloorY) * 2.1));
+      float winMask = step(0.20, wCell.x) * step(wCell.x, 0.80) * step(0.22, wCell.y) * step(wCell.y, 0.82);
+      float roomHash = hash31(floor(vec3(horizCoord * 2.2, (v_WorldPos.y - u_FloorY) * 2.1, 1.0)));
+      if (winMask > 0.5) {
+        metal = 0.85;
+        rough = 0.06;
+        if (u_PatternType == 9) {
+          vec3 neonCol = roomHash > 0.55 ? vec3(0.08, 0.92, 1.0) : vec3(1.0, 0.18, 0.72);
+          baseColor = vec3(0.06, 0.10, 0.18);
+          if (roomHash > 0.32) extraEmissive = neonCol * 1.25;
+        } else {
+          baseColor = vec3(0.12, 0.22, 0.34);
+          if (roomHash > 0.52) extraEmissive = vec3(1.0, 0.84, 0.52) * 0.65;
+        }
+      }
+    }
   }
 
-  vec3 L = normalize(u_SunDir);
-  vec3 H = normalize(V + L);
+  float NdotV = max(dot(N, V), 0.001);
   float NdotL = max(dot(N, L), 0.0);
+  vec3 H = normalize(V + L);
+  float NdotH = max(dot(N, H), 0.0);
+  float VdotH = max(dot(V, H), 0.0);
 
   vec3 F0 = mix(vec3(0.04), baseColor, metal);
-  float ndf = distGGX(N, H, rough);
-  float g = geomSchlickGGX(NdotV, rough) * geomSchlickGGX(NdotL, rough);
-  vec3 F = fresnelSchlickRoughness(max(dot(H, V), 0.0), F0, rough);
+  float a = rough * rough;
+  float a2 = max(a * a, 0.0002);
+  float denom = NdotH * NdotH * (a2 - 1.0) + 1.0;
+  float D = a2 / (PI * denom * denom);
 
-  vec3 specDirect = (ndf * g * F) / max(4.0 * NdotV * NdotL, 0.001);
+  float k = (rough + 1.0);
+  k = (k * k) / 8.0;
+  float Gv = NdotV / (NdotV * (1.0 - k) + k);
+  float Gl = NdotL / (NdotL * (1.0 - k) + k);
+  float G = Gv * Gl;
+
+  vec3 F = F0 + (1.0 - F0) * pow(clamp(1.0 - VdotH, 0.0, 1.0), 5.0);
+  vec3 specBRDF = (D * G * F) / max(4.0 * NdotV * NdotL, 0.001);
   vec3 kD = (vec3(1.0) - F) * (1.0 - metal) * (1.0 - u_Transmission);
 
-  float shadow = traceSoftShadow(v_WorldPos + N * 0.025, L, u_CurrentEntityId);
-  vec3 sunRadiance = vec3(2.55, 2.42, 2.25) * shadow;
-  vec3 directLo = (kD * baseColor / PI + specDirect) * sunRadiance * NdotL;
+  float sunShadow = computeSoftShadow(v_WorldPos, L);
+  vec3 sunRadiance = vec3(2.55, 2.42, 2.25) * sunShadow;
+  vec3 directLight = (kD * baseColor / PI + specBRDF) * sunRadiance * NdotL;
+
+  float floorAO = 1.0;
+  if (u_CurrentEntityId != -100) {
+    floorAO = clamp(0.45 + 0.55 * ((v_WorldPos.y - u_FloorY) / 0.85), 0.35, 1.0);
+  } else {
+    for (int i = 0; i < 12; i++) {
+      if (i >= u_ProxyCount) break;
+      vec3 d = u_ProxyPosRad[i].xyz - v_WorldPos;
+      float r = u_ProxyPosRad[i].w;
+      float distXZ = length(d.xz);
+      float hFactor = clamp(1.0 - d.y / 2.6, 0.0, 1.0);
+      float aoHit = (1.0 - smoothstep(r * 0.35, r * 1.65, distXZ)) * hFactor;
+      floorAO *= (1.0 - aoHit * 0.58);
+    }
+  }
+
+  vec3 indirectDiffuse = vec3(0.08, 0.10, 0.14) * baseColor;
+  if (u_NanoGIEnabled == 1) {
+    vec3 skyAmb = mix(vec3(0.12, 0.14, 0.19), vec3(0.32, 0.46, 0.72), N.y * 0.5 + 0.5);
+    vec3 bounceCol = vec3(0.0);
+    for (int i = 0; i < 8; i++) {
+      if (i >= u_ProxyCount) break;
+      if (int(u_ProxyColorMeta[i].w + 0.5) == u_CurrentEntityId) continue;
+      vec3 toP = u_ProxyPosRad[i].xyz - v_WorldPos;
+      float d2 = max(dot(toP, toP), 0.22);
+      float facing = max(dot(N, normalize(toP)), 0.0);
+      bounceCol += u_ProxyColorMeta[i].rgb * (facing * u_ProxyPosRad[i].w * 0.24 / d2);
+    }
+    indirectDiffuse = (skyAmb + bounceCol) * kD * baseColor * floorAO;
+  }
 
   vec3 R = reflect(-V, N);
-  vec3 F_env = fresnelSchlickRoughness(NdotV, F0, rough);
-  vec3 reflCol = traceLiteRay(v_WorldPos + N * 0.025, R, rough);
+  vec3 F_env = F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(clamp(1.0 - NdotV, 0.0, 1.0), 5.0);
+  vec3 reflColor = traceLiteRay(v_WorldPos + N * 0.015, R, rough);
+  vec3 indirectSpec = reflColor * F_env * mix(1.0, floorAO, rough);
 
-  vec3 ambientGI;
-  if (u_NanoGIEnabled == 1) {
-    float hemi = N.y * 0.5 + 0.5;
-    vec3 skyIrr = mix(vec3(0.16, 0.19, 0.25), vec3(0.38, 0.52, 0.78), hemi);
-    float floorProx = clamp(1.0 - (v_WorldPos.y - u_FloorY) * 0.55, 0.0, 1.0);
-    skyIrr += vec3(0.08, 0.12, 0.18) * floorProx * max(-N.y, 0.0);
-    ambientGI = kD * baseColor * skyIrr;
-  } else {
-    ambientGI = kD * baseColor * vec3(0.20);
+  vec3 transColor = vec3(0.0);
+  if (u_Transmission > 0.01) {
+    float eta = 1.0 / max(u_IOR, 1.01);
+    vec3 refrR = refract(-V, N, eta * 0.985);
+    vec3 refrG = refract(-V, N, eta);
+    vec3 refrB = refract(-V, N, eta * 1.015);
+    vec3 cR = traceLiteRay(v_WorldPos - N * 0.02, normalize(mix(refrR, -V, 0.1)), rough * 0.5);
+    vec3 cG = traceLiteRay(v_WorldPos - N * 0.02, normalize(mix(refrG, -V, 0.1)), rough * 0.5);
+    vec3 cB = traceLiteRay(v_WorldPos - N * 0.02, normalize(mix(refrB, -V, 0.1)), rough * 0.5);
+    vec3 refracted = vec3(cR.r, cG.g, cB.b) * baseColor;
+    transColor = refracted * u_Transmission * (1.0 - F_env);
   }
 
-  float contactAO = 1.0;
-  if (u_CurrentEntityId != -100) {
-    float hAbove = max(0.0, v_WorldPos.y - u_FloorY);
-    contactAO = mix(0.55, 1.0, clamp(hAbove * 1.8 + N.y * 0.35 + 0.35, 0.0, 1.0));
+  vec3 clearcoatSpec = vec3(0.0);
+  if (u_Clearcoat > 0.01 && (u_HyperOptEnabled == 0 || u_Roughness < 0.8)) {
+    float ccD = 0.02 / (PI * pow(NdotH * NdotH * (0.02 - 1.0) + 1.0, 2.0));
+    float ccF = 0.04 + 0.96 * pow(1.0 - VdotH, 5.0);
+    clearcoatSpec = vec3(ccD * ccF * 0.25 * u_Clearcoat) * sunRadiance * NdotL;
   }
 
-  vec3 color;
-  if (u_Transmission > 0.05) {
-    float eta = 1.0 / max(1.05, u_IOR);
-    vec3 T_g = refract(-V, N, eta);
-    if (length(T_g) < 0.01) T_g = R;
-    vec3 refrCol = traceLiteRay(v_WorldPos - N * 0.03, normalize(T_g), rough * 0.5);
-    if (u_HyperOptEnabled == 0 && u_LiteRayEnabled == 1) {
-      vec3 T_r = refract(-V, N, eta * 0.985);
-      vec3 T_b = refract(-V, N, eta * 1.015);
-      refrCol.r = traceLiteRay(v_WorldPos - N * 0.03, normalize(T_r), rough * 0.5).r;
-      refrCol.b = traceLiteRay(v_WorldPos - N * 0.03, normalize(T_b), rough * 0.5).b;
+  vec3 color = directLight + indirectDiffuse + indirectSpec + transColor + clearcoatSpec + u_Emissive + extraEmissive;
+
+  if (u_BuoyancyWaterEnabled == 1 && v_WorldPos.y < u_WaterLevelY + 0.04) {
+    float subDepth = clamp((u_WaterLevelY - v_WorldPos.y) * 1.35, 0.0, 1.0);
+    float caust = waterCaustic(v_WorldPos.xz, u_Time) * (1.0 - subDepth * 0.45);
+    color = mix(color, color * vec3(0.32, 0.78, 0.95) + vec3(0.12, 0.46, 0.62) * caust, subDepth * 0.72);
+  }
+
+  fragColor = vec4(max(color, vec3(0.0)), 1.0);
+}`;
+
+export const WATER_VERT = `#version 300 es
+precision highp float;
+layout(location = 0) in vec3 a_Position;
+layout(location = 2) in vec2 a_TexCoord;
+
+uniform mat4 u_VP;
+uniform float u_WaterLevelY;
+uniform float u_Time;
+
+out vec3 v_WorldPos;
+out vec3 v_Normal;
+out float v_WaveCrest;
+
+void main() {
+  vec3 p = a_Position;
+  p.y = u_WaterLevelY;
+
+  float p1 = p.x * 1.85 + p.z * 1.35 + u_Time * 2.25;
+  float p2 = -p.x * 1.25 + p.z * 2.20 - u_Time * 1.80;
+  float p3 = p.x * 3.10 - p.z * 2.60 + u_Time * 3.10;
+  float rad = length(p.xz);
+  float p4 = rad * 4.20 - u_Time * 3.40;
+  float ringFade = exp(-rad * 0.22);
+
+  float h = sin(p1) * 0.042 + cos(p2) * 0.032 + sin(p3) * 0.014 + sin(p4) * 0.020 * ringFade;
+  p.x -= cos(p1) * 0.022 - sin(p2) * 0.015;
+  p.z -= cos(p1) * 0.016 + sin(p2) * 0.022;
+  p.y += h;
+
+  float dhdx = cos(p1) * 1.85 * 0.042 + sin(p2) * 1.25 * 0.032 + cos(p3) * 3.10 * 0.014;
+  float dhdz = cos(p1) * 1.35 * 0.042 - sin(p2) * 2.20 * 0.032 - cos(p3) * 2.60 * 0.014;
+  if (rad > 0.05) {
+    float dRing = cos(p4) * 4.20 * 0.020 * ringFade / rad;
+    dhdx += p.x * dRing;
+    dhdz += p.z * dRing;
+  }
+
+  v_WorldPos = p;
+  v_Normal = normalize(vec3(-dhdx, 1.0, -dhdz));
+  v_WaveCrest = clamp((h + 0.045) * 9.5, 0.0, 1.0);
+  gl_Position = u_VP * vec4(p, 1.0);
+}`;
+
+export const WATER_FRAG = `#version 300 es
+precision highp float;
+precision highp int;
+
+in vec3 v_WorldPos;
+in vec3 v_Normal;
+in float v_WaveCrest;
+out vec4 fragColor;
+
+uniform vec3 u_CamPos;
+uniform vec3 u_SunDir;
+uniform float u_Time;
+uniform float u_WaterLevelY;
+uniform float u_FloorY;
+uniform int u_ProxyCount;
+uniform vec4 u_ProxyPosRad[12];
+uniform vec4 u_ProxyColorMeta[12];
+
+vec3 evalSkyWater(vec3 rd) {
+  float y = clamp(rd.y, 0.0, 1.0);
+  vec3 zenith = vec3(0.055, 0.145, 0.36);
+  vec3 horizon = vec3(0.46, 0.68, 0.92);
+  vec3 col = mix(horizon, zenith, pow(y, 0.55));
+  float sunAmt = max(dot(rd, u_SunDir), 0.0);
+  col += vec3(1.0, 0.88, 0.68) * pow(sunAmt, 260.0) * 3.4;
+  return col;
+}
+
+void main() {
+  float radial = length(v_WorldPos.xz);
+  if (radial > 9.15) discard;
+
+  vec2 uv1 = v_WorldPos.xz * 3.4 + vec2(u_Time * 0.42, -u_Time * 0.31);
+  vec2 uv2 = v_WorldPos.xz * 6.2 - vec2(u_Time * 0.55, u_Time * 0.48);
+  vec3 microN = vec3(
+    sin(uv1.x + cos(uv1.y)) * 0.055 + cos(uv2.x) * 0.032,
+    1.0,
+    cos(uv1.y + sin(uv1.x)) * 0.055 + sin(uv2.y) * 0.032
+  );
+  vec3 N = normalize(v_Normal + vec3(microN.x, 0.0, microN.z));
+  vec3 V = normalize(u_CamPos - v_WorldPos);
+  vec3 R = reflect(-V, N);
+
+  vec3 reflCol = evalSkyWater(R);
+  for (int i = 0; i < 12; i++) {
+    if (i >= u_ProxyCount) break;
+    vec3 center = u_ProxyPosRad[i].xyz;
+    float rad = u_ProxyPosRad[i].w;
+    vec3 oc = v_WorldPos - center;
+    float b = dot(oc, R);
+    float c = dot(oc, oc) - rad * rad;
+    float h = b * b - c;
+    if (h > 0.0) {
+      float t = -b - sqrt(h);
+      if (t > 0.01 && t < 14.0) {
+        vec3 hn = normalize(v_WorldPos + R * t - center);
+        reflCol = u_ProxyColorMeta[i].rgb * (0.30 + 0.80 * max(dot(hn, u_SunDir), 0.0));
+      }
     }
-    vec3 glassFresnel = vec3(0.05) + 0.95 * pow(clamp(1.0 - NdotV, 0.0, 1.0), 4.2);
-    color = mix(refrCol * baseColor, reflCol, glassFresnel) + specDirect * sunRadiance * NdotL;
-  } else {
-    vec3 specIBL = reflCol * F_env;
-    if (u_Clearcoat > 0.01 && (u_HyperOptEnabled == 0 || NdotV > 0.25)) {
-      float ccF = 0.04 + 0.96 * pow(1.0 - NdotV, 5.0);
-      specIBL += reflCol * ccF * u_Clearcoat * 0.28;
-    }
-    color = (ambientGI + specIBL) * contactAO + directLo;
   }
 
-  color += u_Emissive;
-  float camDist = length(v_WorldPos - u_CamPos);
-  float fog = clamp((camDist - 7.5) / 9.0, 0.0, 1.0);
-  color = mix(color, evalSkyEnv(normalize(v_WorldPos - u_CamPos)), fog * 0.65);
+  float NdotV = max(dot(N, V), 0.02);
+  float fresnel = 0.03 + 0.97 * pow(1.0 - NdotV, 4.5);
 
-  float alpha = (u_PatternType == 6) ? 0.58 : 1.0;
-  fragColor = vec4(max(color, vec3(0.0)), alpha);
+  float depth = clamp((u_WaterLevelY - u_FloorY) * 0.85, 0.2, 1.0);
+  vec3 shallowCol = vec3(0.06, 0.58, 0.72);
+  vec3 deepCol = vec3(0.02, 0.18, 0.34);
+  vec3 bodyCol = mix(shallowCol, deepCol, depth * (1.0 - v_WaveCrest * 0.35));
+
+  vec3 sss = vec3(0.08, 0.76, 0.74) * pow(max(dot(V, -u_SunDir + N * 0.45), 0.0), 3.0) * v_WaveCrest * 0.45;
+
+  float foam = smoothstep(0.78, 1.0, v_WaveCrest) * 0.28;
+  for (int i = 0; i < 12; i++) {
+    if (i >= u_ProxyCount) break;
+    vec3 cPos = u_ProxyPosRad[i].xyz;
+    float cRad = u_ProxyPosRad[i].w;
+    if (abs(cPos.y - u_WaterLevelY) < cRad * 1.25) {
+      float dSurface = abs(length(v_WorldPos.xz - cPos.xz) - cRad * 0.88);
+      float ring = (1.0 - smoothstep(0.0, 0.28, dSurface)) * (0.65 + 0.35 * sin(dSurface * 26.0 - u_Time * 5.0));
+      foam = max(foam, ring * 0.82);
+    }
+  }
+
+  vec3 H = normalize(V + u_SunDir);
+  float sunGlint = pow(max(dot(N, H), 0.0), 420.0) * 4.2;
+
+  vec3 finalCol = mix(bodyCol + sss, reflCol, fresnel) + vec3(1.0, 0.96, 0.88) * sunGlint;
+  finalCol = mix(finalCol, vec3(0.92, 0.97, 1.0), clamp(foam, 0.0, 0.88));
+
+  float edgeFade = 1.0 - smoothstep(7.4, 9.15, radial);
+  float alpha = clamp(mix(0.60, 0.92, fresnel) + foam * 0.35, 0.0, 0.96) * edgeFade;
+  fragColor = vec4(finalCol, alpha);
 }`;
 
 export const POST_CAS_VERT = `#version 300 es
@@ -357,8 +547,9 @@ uniform sampler2D u_SceneTex;
 uniform vec2 u_TexelSize;
 uniform float u_Sharpness;
 
-vec3 acesFilmic(vec3 x) {
-  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+vec3 acesFilm(vec3 x) {
+  float a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;
+  return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
 }
 
 void main() {
@@ -368,16 +559,17 @@ void main() {
     vec3 s = texture(u_SceneTex, v_UV - vec2(0.0, u_TexelSize.y)).rgb;
     vec3 e = texture(u_SceneTex, v_UV + vec2(u_TexelSize.x, 0.0)).rgb;
     vec3 w = texture(u_SceneTex, v_UV - vec2(u_TexelSize.x, 0.0)).rgb;
-    vec3 mn = min(c, min(min(n, s), min(e, w)));
-    vec3 mx = max(c, max(max(n, s), max(e, w)));
-    vec3 amp = clamp(min(mn, 1.0 - mx) / max(mx, 1e-4), 0.0, 1.0);
-    vec3 weight = -amp * (0.125 + 0.12 * u_Sharpness);
-    c = clamp((c + (n + s + e + w) * weight) / (1.0 + 4.0 * weight), 0.0, 4.0);
+    vec3 minRGB = min(c, min(min(n, s), min(e, w)));
+    vec3 maxRGB = max(c, max(max(n, s), max(e, w)));
+    vec3 amp = clamp(min(minRGB, 2.0 - maxRGB) / max(maxRGB, vec3(1e-4)), 0.0, 1.0);
+    vec3 weight = -sqrt(amp) * mix(0.0, 0.18, clamp(u_Sharpness, 0.0, 1.0));
+    c = clamp((c + (n + s + e + w) * weight) / (1.0 + 4.0 * weight), vec3(0.0), vec3(16.0));
   }
-  vec2 d = v_UV - 0.5;
-  c *= 1.0 - dot(d, d) * 0.22;
-  c = pow(acesFilmic(c), vec3(1.0 / 2.2));
-  fragColor = vec4(c, 1.0);
+  vec3 mapped = acesFilm(c * 0.92);
+  float vig = 1.0 - dot(v_UV - 0.5, v_UV - 0.5) * 0.28;
+  mapped *= clamp(vig, 0.72, 1.0);
+  mapped = pow(mapped, vec3(1.0 / 2.2));
+  fragColor = vec4(mapped, 1.0);
 }`;
 
 export const WIRE_VERT = `#version 300 es
@@ -393,5 +585,5 @@ precision highp float;
 uniform vec3 u_WireColor;
 out vec4 fragColor;
 void main() {
-  fragColor = vec4(u_WireColor, 0.85);
+  fragColor = vec4(u_WireColor, 0.65);
 }`;

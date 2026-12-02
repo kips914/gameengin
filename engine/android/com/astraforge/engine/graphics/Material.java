@@ -4,7 +4,8 @@ import com.astraforge.engine.math.Vec3;
 
 /**
  * Physically Based Material supporting Metallic-Roughness PBR, LiteRay™ Mirror/Glass
- * transmission & IOR, procedural 3D surface patterns, clearcoat, and thin-film iridescence.
+ * transmission & IOR, procedural 3D surface patterns (including Skyscraper Windows,
+ * Village Grass/Path, City Asphalt Roads), clearcoat, and default physical weight density.
  */
 public final class Material {
     public static final int PATTERN_SOLID = 0;
@@ -13,7 +14,10 @@ public final class Material {
     public static final int PATTERN_BRUSHED_METAL = 3;
     public static final int PATTERN_IRIDESCENT = 4;
     public static final int PATTERN_CARBON_GRID = 5;
-    public static final int PATTERN_WATER = 6;
+    public static final int PATTERN_GRASS_PATH = 6;
+    public static final int PATTERN_CITY_ROAD = 7;
+    public static final int PATTERN_BUILDING_WINDOWS = 8;
+    public static final int PATTERN_CYBER_WINDOWS = 9;
 
     public String name;
     public final Vec3 albedo = new Vec3(0.85f, 0.85f, 0.88f);
@@ -24,6 +28,8 @@ public final class Material {
     public float clearcoat = 0.0f;
     public final Vec3 emissive = new Vec3(0f, 0f, 0f);
     public int patternType = PATTERN_SOLID;
+    /** Suggested physical weight (kg) at 1.0x scale (> 5.0 kg sinks in water!). */
+    public float defaultWeightKg = 2.5f;
 
     public Material(String name) {
         this.name = name;
@@ -39,6 +45,7 @@ public final class Material {
         m.clearcoat = this.clearcoat;
         m.emissive.set(this.emissive);
         m.patternType = this.patternType;
+        m.defaultWeightKg = this.defaultWeightKg;
         return m;
     }
 
@@ -48,6 +55,7 @@ public final class Material {
         m.metallic = 1.0f;
         m.roughness = 0.015f;
         m.clearcoat = 1.0f;
+        m.defaultWeightKg = 7.8f; // Steel/Chrome mirror sinks!
         return m;
     }
 
@@ -57,6 +65,7 @@ public final class Material {
         m.metallic = 1.0f;
         m.roughness = 0.11f;
         m.patternType = PATTERN_BRUSHED_METAL;
+        m.defaultWeightKg = 19.3f; // Pure gold is super heavy — sinks fast!
         return m;
     }
 
@@ -68,6 +77,7 @@ public final class Material {
         m.transmission = 0.92f;
         m.ior = 1.52f;
         m.clearcoat = 1.0f;
+        m.defaultWeightKg = 6.2f; // Solid crystal glass sinks gently
         return m;
     }
 
@@ -77,6 +87,7 @@ public final class Material {
         m.metallic = 0.92f;
         m.roughness = 0.08f;
         m.clearcoat = 0.8f;
+        m.defaultWeightKg = 9.0f;
         return m;
     }
 
@@ -87,6 +98,7 @@ public final class Material {
         m.roughness = 0.12f;
         m.clearcoat = 0.85f;
         m.patternType = PATTERN_MARBLE;
+        m.defaultWeightKg = 11.5f; // Heavy stone — sinks!
         return m;
     }
 
@@ -96,6 +108,7 @@ public final class Material {
         m.metallic = 0.0f;
         m.roughness = 0.28f;
         m.clearcoat = 0.65f;
+        m.defaultWeightKg = 2.2f; // Hollow/light ceramic — floats!
         return m;
     }
 
@@ -106,6 +119,7 @@ public final class Material {
         m.roughness = 0.18f;
         m.emissive.set(0.15f, 1.35f, 1.15f);
         m.patternType = PATTERN_CARBON_GRID;
+        m.defaultWeightKg = 1.4f; // Light carbon-neon — floats high!
         return m;
     }
 
@@ -115,11 +129,12 @@ public final class Material {
         m.metallic = 0.88f;
         m.roughness = 0.06f;
         m.patternType = PATTERN_IRIDESCENT;
+        m.defaultWeightKg = 0.8f; // Ultra-light — floats!
         return m;
     }
 
     public static Material createStudioFloor() {
-        Material m = new Material("Пол");
+        Material m = new Material("Пол Студии");
         m.albedo.set(0.24f, 0.26f, 0.31f);
         m.metallic = 0.15f;
         m.roughness = 0.24f;

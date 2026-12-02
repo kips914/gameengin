@@ -1,5 +1,5 @@
 /**
- * AstraForge 3D Mobile Engine — PBR & Ray-Traced Material Presets
+ * AstraForge 3D Mobile Engine — PBR, LiteRay™ & Architectural Map Material Presets (v2.0)
  */
 
 export const PATTERNS = {
@@ -9,7 +9,10 @@ export const PATTERNS = {
   BRUSHED_METAL: 3,
   IRIDESCENT: 4,
   CARBON_GRID: 5,
-  WATER: 6
+  GRASS_PATH: 6,
+  CITY_ROAD: 7,
+  BUILDING_WINDOWS: 8,
+  CYBER_WINDOWS: 9
 };
 
 export const MATERIAL_PRESETS = [

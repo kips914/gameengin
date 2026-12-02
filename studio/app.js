@@ -1,6 +1,8 @@
 import {
   AstraForgeEngine,
   MATERIAL_PRESETS,
+  MAP_NAMES,
+  NEUTRAL_WATER_MASS_KG,
   serializeSceneToJson
 } from '../engine/web/index.js';
 
@@ -78,7 +80,7 @@ document.querySelectorAll('.tab').forEach((btn) => {
   });
 });
 
-// Shape Selector
+// Shape Selector (All 6 shapes with true 3D colliders)
 document.querySelectorAll('#shapeGrid .chip').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('#shapeGrid .chip').forEach((b) => b.classList.remove('active'));
@@ -86,6 +88,15 @@ document.querySelectorAll('#shapeGrid .chip').forEach((btn) => {
     engine.setHeroShape(Number(btn.dataset.shape));
   });
 });
+
+// Instant Return Hero to Center Buttons (Top Bar, Viewport Overlay, Object Tab, Physics Tab)
+function returnHeroToCenter() {
+  engine.resetHeroToCenter();
+}
+document.getElementById('btnTopCenter').addEventListener('click', returnHeroToCenter);
+document.getElementById('btnQuickCenter').addEventListener('click', returnHeroToCenter);
+document.getElementById('btnReturnCenterObj').addEventListener('click', returnHeroToCenter);
+document.getElementById('btnReturnCenterPhy').addEventListener('click', returnHeroToCenter);
 
 // Object Controls
 const btnAutoRotate = document.getElementById('btnAutoRotate');
@@ -98,16 +109,14 @@ btnAutoRotate.addEventListener('click', () => {
 const btnTouchMode = document.getElementById('btnTouchMode');
 btnTouchMode.addEventListener('click', () => {
   engine.touchMode = engine.touchMode === 'object' ? 'camera' : 'object';
-  btnTouchMode.textContent = engine.touchMode === 'object' ? 'Режим: Крутить объект' : 'Режим: Орбита камеры';
+  btnTouchMode.textContent = engine.touchMode === 'object' ? 'Палец: Объект' : 'Палец: Камера';
 });
 
 document.getElementById('btnResetTransform').addEventListener('click', () => {
-  engine.hero.rotation.identity();
-  engine.spinVelX = 0;
-  engine.spinVelY = 0;
+  engine.resetHeroToCenter();
   engine.camera.yaw = 0.48;
   engine.camera.pitch = 0.34;
-  engine.camera.distance = 3.85;
+  engine.camera.distance = engine.worldMap.currentMap === 0 ? 4.15 : 5.5;
 });
 
 const rngScale = document.getElementById('rngScale');
@@ -148,6 +157,15 @@ rngMetal.addEventListener('input', () => {
   const m = Number(rngMetal.value) / 100;
   engine.hero.material.metallic = m;
   valMetal.textContent = m.toFixed(2);
+});
+
+// 3D Game Map Selector (Studio, Village Houses, City, Parkour, Cyber-City)
+document.querySelectorAll('#mapGrid .chip').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#mapGrid .chip').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    engine.loadMap(Number(btn.dataset.map));
+  });
 });
 
 // Graphics & Custom Technologies
@@ -194,19 +212,83 @@ rngSun.addEventListener('input', () => {
   engine.updateSun();
 });
 
-// Physics & Engine Tools
+// Physics, Weight (kg), Sinking & 3D Gerstner Water
 const btnGravity = document.getElementById('btnGravity');
+const btnWater = document.getElementById('btnWater');
+const btnQuickWater = document.getElementById('btnQuickWater');
+
+function syncGravityButtons() {
+  const g = engine.physics.gravityEnabled;
+  btnGravity.classList.toggle('active', g);
+  btnGravity.textContent = g ? 'Гравитация: ВКЛ' : 'Гравитация: ВЫКЛ';
+}
+
+function syncWaterButtons() {
+  const w = engine.physics.buoyancyEnabled;
+  btnWater.classList.toggle('active', w);
+  btnQuickWater.classList.toggle('active', w);
+  btnWater.textContent = w ? '🌊 Вода 3D: ВКЛ' : '🌊 Вода 3D: ВЫКЛ';
+  btnQuickWater.textContent = w ? '🌊 Вода 3D: ВКЛ' : '🌊 Вода 3D: ВЫКЛ';
+}
+
 btnGravity.addEventListener('click', () => {
-  const next = !engine.physics.gravityEnabled;
-  engine.setGravity(next);
-  btnGravity.classList.toggle('active', next);
-  btnGravity.textContent = next ? 'Гравитация: ВКЛ' : 'Гравитация: ВЫКЛ';
+  engine.setGravity(!engine.physics.gravityEnabled);
+  syncGravityButtons();
 });
 
-document.getElementById('btnSpawnBodies').addEventListener('click', () => {
-  engine.spawnDynamicBodies(2);
-  btnGravity.classList.add('active');
-  btnGravity.textContent = 'Гравитация: ВКЛ';
+function toggle3DWater() {
+  const next = !engine.physics.buoyancyEnabled;
+  if (next && !engine.physics.gravityEnabled) {
+    engine.setGravity(true);
+    syncGravityButtons();
+  }
+  engine.physics.buoyancyEnabled = next;
+  engine.physics.wakeAll();
+  syncWaterButtons();
+}
+btnWater.addEventListener('click', toggle3DWater);
+btnQuickWater.addEventListener('click', toggle3DWater);
+
+// Weight Slider & Presets
+const rngWeight = document.getElementById('rngWeight');
+const valWeight = document.getElementById('valWeight');
+const lblWeightState = document.getElementById('lblWeightState');
+
+function applyWeightKg(kg, syncSlider) {
+  engine.setHeroWeightKg(kg);
+  valWeight.textContent = kg.toFixed(1) + ' кг';
+  const sinks = kg > NEUTRAL_WATER_MASS_KG;
+  lblWeightState.textContent = sinks
+    ? '⚓ ТОНЕТ на дно в воде (> 5.0 кг)!'
+    : '🛟 ПЛАВАЕТ на волнах (≤ 5.0 кг)';
+  lblWeightState.style.color = sinks ? '#f87171' : '#34d399';
+  if (syncSlider) {
+    rngWeight.value = Math.round(kg * 10);
+  }
+}
+
+document.querySelectorAll('#weightPresetGrid .chip').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#weightPresetGrid .chip').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    applyWeightKg(Number(btn.dataset.kg), true);
+  });
+});
+
+rngWeight.addEventListener('input', () => {
+  document.querySelectorAll('#weightPresetGrid .chip').forEach((b) => b.classList.remove('active'));
+  applyWeightKg(Number(rngWeight.value) / 10, false);
+});
+
+// Multi-Body Spawner (+5 & +15 Stress Test)
+document.getElementById('btnSpawn5').addEventListener('click', () => {
+  engine.spawnDynamicBodies(5);
+  syncGravityButtons();
+});
+
+document.getElementById('btnSpawn15').addEventListener('click', () => {
+  engine.spawnDynamicBodies(15);
+  syncGravityButtons();
 });
 
 document.getElementById('btnExplosion').addEventListener('click', () => {
@@ -218,19 +300,10 @@ btnSpring.addEventListener('click', () => {
   engine.heroSpring.enabled = !engine.heroSpring.enabled;
   if (engine.heroSpring.enabled && !engine.physics.gravityEnabled) {
     engine.setGravity(true);
-    btnGravity.classList.add('active');
-    btnGravity.textContent = 'Гравитация: ВКЛ';
+    syncGravityButtons();
   }
   btnSpring.classList.toggle('active', engine.heroSpring.enabled);
-  btnSpring.textContent = engine.heroSpring.enabled ? 'Пружинный подвес: ВКЛ' : 'Пружинный подвес: ВЫКЛ';
-});
-
-const btnWater = document.getElementById('btnWater');
-btnWater.addEventListener('click', () => {
-  engine.physics.buoyancyEnabled = !engine.physics.buoyancyEnabled;
-  engine.physics.wakeAll();
-  btnWater.classList.toggle('active', engine.physics.buoyancyEnabled);
-  btnWater.textContent = engine.physics.buoyancyEnabled ? 'Плавучесть (Вода): ВКЛ' : 'Плавучесть (Вода): ВЫКЛ';
+  btnSpring.textContent = engine.heroSpring.enabled ? 'Пружина: ВКЛ' : 'Пружина: ВЫКЛ';
 });
 
 const btnVortex = document.getElementById('btnVortex');
@@ -238,14 +311,16 @@ btnVortex.addEventListener('click', () => {
   engine.physics.vortexEnabled = !engine.physics.vortexEnabled;
   engine.physics.wakeAll();
   btnVortex.classList.toggle('active', engine.physics.vortexEnabled);
-  btnVortex.textContent = engine.physics.vortexEnabled ? 'Вихревое поле: ВКЛ' : 'Вихревое поле: ВЫКЛ';
+  btnVortex.textContent = engine.physics.vortexEnabled ? 'Вихрь: ВКЛ' : 'Вихрь: ВЫКЛ';
 });
 
 const btnCloth = document.getElementById('btnCloth');
 btnCloth.addEventListener('click', () => {
   engine.physics.cloth.enabled = !engine.physics.cloth.enabled;
   btnCloth.classList.toggle('active', engine.physics.cloth.enabled);
-  btnCloth.textContent = engine.physics.cloth.enabled ? 'Ткань (Verlet): ВКЛ' : 'Ткань (Verlet): ВЫКЛ';
+  btnCloth.textContent = engine.physics.cloth.enabled
+    ? 'Мягкая ткань (Verlet): ВКЛ'
+    : 'Мягкая ткань (Verlet): ВЫКЛ';
 });
 
 document.getElementById('btnClearBodies').addEventListener('click', () => {
@@ -266,7 +341,7 @@ document.getElementById('btnExportJson').addEventListener('click', () => {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'astraforge-scene.json';
+  a.download = 'astraforge-scene-v2.json';
   a.click();
   URL.revokeObjectURL(url);
 });
@@ -274,8 +349,9 @@ document.getElementById('btnExportJson').addEventListener('click', () => {
 // HUD Telemetry Loop
 const fpsBadge = document.getElementById('fpsBadge');
 const msBadge = document.getElementById('msBadge');
+const mapBadge = document.getElementById('mapBadge');
+const weightBadge = document.getElementById('weightBadge');
 const gpuSaveBadge = document.getElementById('gpuSaveBadge');
-const triBadge = document.getElementById('triBadge');
 const physBadge = document.getElementById('physBadge');
 const readout = document.getElementById('HierarchyReadout');
 
@@ -283,18 +359,21 @@ setInterval(() => {
   const p = engine.profiler;
   fpsBadge.textContent = `${Math.round(p.fps)} FPS`;
   msBadge.textContent = `${p.frameMs.toFixed(1)} мс`;
+  mapBadge.textContent = `Карта: ${MAP_NAMES[engine.worldMap.currentMap]}`;
+  const sinks = engine.currentWeightKg > NEUTRAL_WATER_MASS_KG;
+  weightBadge.textContent = `Вес: ${engine.currentWeightKg.toFixed(1)} кг (${sinks ? 'Тонет' : 'Плавает'})`;
+
   const scalePct = Math.round(engine.hyperOpt.getEffectiveScale() * 100);
   gpuSaveBadge.textContent = engine.hyperOpt.enabled
     ? `HyperOpt: -${Math.round(engine.hyperOpt.savedPixelPct)}% GPU (${scalePct}%)`
     : `Рендер: ${scalePct}% (${p.renderW}x${p.renderH})`;
-  triBadge.textContent = `${(p.triangles / 1000).toFixed(1)}K треуг. | ${p.drawCalls} DC`;
-  physBadge.textContent = `CPU Физ: ${p.physicsMs.toFixed(2)} мс | LiteRay CPU: ${engine.liteRay.lastCpuMs.toFixed(2)} мс`;
+  physBadge.textContent = `Физ CPU: ${p.physicsMs.toFixed(2)} мс | ${(p.triangles / 1000).toFixed(1)}K тр.`;
 
   readout.textContent =
-    `Объектов в сцене: ${engine.entities.length} (Активных физ. тел: ${engine.physics.activeCount}, Спящих: ${engine.physics.sleepingCount})\n` +
-    `Текущий материал: ${engine.hero.material.name} (R=${engine.hero.material.roughness.toFixed(2)}, M=${engine.hero.material.metallic.toFixed(2)})\n` +
-    `Внутренний буфер FBO: ${p.renderW}×${p.renderH} (CAS резкость: ${engine.hyperOpt.casSharpness.toFixed(2)})\n` +
-    `Прокси-примитивов LiteRay™: ${engine.liteRay.proxyCount}/16`;
+    `Карта: ${MAP_NAMES[engine.worldMap.currentMap]} (Статич. коллайдеров зданий/рамп: ${engine.physics.staticColliders.length})\n` +
+    `Динамич. объектов: ${engine.getDynamicSpawnCount() + 1} (Активных: ${engine.physics.activeCount}, Спящих: ${engine.physics.sleepingCount})\n` +
+    `Вес главного объекта: ${engine.currentWeightKg.toFixed(1)} кг (${sinks ? 'Тонет в воде' : 'Плавает на воде'})\n` +
+    `Внутренний FBO: ${p.renderW}×${p.renderH} | Draw Calls: ${p.drawCalls} | Прокси LiteRay™: ${engine.liteRay.proxyCount}/12`;
 }, 250);
 
 // Main 60-120Hz Render Loop

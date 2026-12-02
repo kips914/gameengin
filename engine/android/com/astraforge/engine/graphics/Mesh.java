@@ -7,8 +7,8 @@ import java.nio.FloatBuffer;
 import java.nio.ShortBuffer;
 
 /**
- * Hardware-accelerated OpenGL ES 3.0 VAO/VBO/IBO Mesh with solid and wireframe index buffers.
- * Zero per-frame heap allocations during rendering.
+ * Hardware-accelerated OpenGL ES 3.0 VAO/VBO/IBO Mesh supporting VAO batching
+ * (bind once -> draw N instances without driver VAO thrashing!).
  */
 public final class Mesh {
     private int vaoId = 0;
@@ -24,9 +24,6 @@ public final class Mesh {
     private final ShortBuffer wireBuffer;
     private boolean uploaded = false;
 
-    /**
-     * Interleaved vertex layout: [px, py, pz, nx, ny, nz, u, v] = 8 floats (32 bytes/vertex).
-     */
     public Mesh(float[] interleavedVertices, short[] triangleIndices, short[] wireIndices) {
         this.indexCount = triangleIndices.length;
         this.triangleCount = triangleIndices.length / 3;
@@ -67,13 +64,10 @@ public final class Mesh {
         GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, vertexBuffer.capacity() * 4, vertexBuffer, GLES30.GL_STATIC_DRAW);
 
         int stride = 8 * 4;
-        // location 0: a_Position (vec3)
         GLES30.glEnableVertexAttribArray(0);
         GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, stride, 0);
-        // location 1: a_Normal (vec3)
         GLES30.glEnableVertexAttribArray(1);
         GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, stride, 3 * 4);
-        // location 2: a_TexCoord (vec2)
         GLES30.glEnableVertexAttribArray(2);
         GLES30.glVertexAttribPointer(2, 2, GLES30.GL_FLOAT, false, stride, 6 * 4);
 
@@ -85,7 +79,6 @@ public final class Mesh {
             GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, wireIboId);
             wireBuffer.position(0);
             GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, wireBuffer.capacity() * 2, wireBuffer, GLES30.GL_STATIC_DRAW);
-            // Rebind triangle IBO to VAO state
             GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, iboId);
         }
 
@@ -97,11 +90,19 @@ public final class Mesh {
         uploaded = false;
     }
 
-    public void drawTriangles() {
+    public void bindTrianglesVAO() {
         ensureUploaded();
         GLES30.glBindVertexArray(vaoId);
         GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, iboId);
+    }
+
+    public void drawBoundTriangles() {
         GLES30.glDrawElements(GLES30.GL_TRIANGLES, indexCount, GLES30.GL_UNSIGNED_SHORT, 0);
+    }
+
+    public void drawTriangles() {
+        bindTrianglesVAO();
+        drawBoundTriangles();
         GLES30.glBindVertexArray(0);
     }
 

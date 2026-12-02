@@ -8,7 +8,7 @@ import com.astraforge.engine.math.Vec3;
 import com.astraforge.engine.physics.RigidBody;
 
 /**
- * 3D Scene Entity combining Spatial Transform, Mesh Shape, PBR/LiteRay Material, and optional RigidBody.
+ * 3D Scene Entity combining Spatial Transform, Mesh Shape, PBR/LiteRay Material, and RigidBody.
  */
 public final class Entity {
     public final int id;
@@ -25,6 +25,7 @@ public final class Entity {
     public boolean visible = true;
     public boolean isFloor = false;
     public boolean isSatellite = false;
+    public boolean isDynamicSpawn = false;
     public float orbitAngle = 0f;
     public float orbitRadius = 2.1f;
     public float orbitHeight = 0.25f;
@@ -44,7 +45,7 @@ public final class Entity {
         } else if (rigidBody != null) {
             rigidBody.position.set(position);
             rigidBody.rotation.set(rotation);
-            rigidBody.updateAABB();
+            rigidBody.updateTransformsAndAABB();
         }
     }
 
@@ -53,10 +54,11 @@ public final class Entity {
     }
 
     public float getBoundingRadius() {
+        if (rigidBody != null) return rigidBody.boundingRadius;
         float maxScale = Math.max(scale.x, Math.max(scale.y, scale.z));
         if (meshType == MeshFactory.MESH_CUBE) return 0.68f * maxScale;
-        if (meshType == MeshFactory.MESH_TORUS) return 0.66f * maxScale;
-        if (meshType == MeshFactory.MESH_CAPSULE) return 0.70f * maxScale;
-        return 0.56f * maxScale;
+        if (meshType == MeshFactory.MESH_TORUS) return 0.72f * maxScale;
+        if (meshType == MeshFactory.MESH_CAPSULE) return 0.75f * maxScale;
+        return 0.62f * maxScale;
     }
 }

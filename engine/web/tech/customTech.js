@@ -1,6 +1,6 @@
 /**
- * AstraForge 3D Mobile Engine — Custom Technology Pipeline & Built-in Proprietary Techs
- *  - LiteRay™ (Minimal CPU-Light Ray Tracing)
+ * AstraForge 3D Mobile Engine — Custom Technology Pipeline & Built-in Proprietary Techs (v2.0)
+ *  - LiteRay™ (Minimal CPU-Light Ray Tracing with 12-Proxy Importance Culling)
  *  - HyperOpt™ (Dynamic Resolution + CAS Sharpening + Auto-LOD + Shader Lobe Culling)
  *  - NanoGI™ (Analytical Hemisphere & Proximity Bounce GI)
  *  - MicroShadow™ (Zero-VRAM Soft Penumbra Contact Shadows)
@@ -37,10 +37,10 @@ export class LiteRayTech {
     this.id = 'literay';
     this.name = 'LiteRay™ (Минимальная трассировка лучей)';
     this.enabled = true;
-    this.maxProxies = 16;
+    this.maxProxies = 12;
     this.proxyCount = 0;
-    this.proxyPosRad = new Float32Array(16 * 4);
-    this.proxyColorMeta = new Float32Array(16 * 4);
+    this.proxyPosRad = new Float32Array(12 * 4);
+    this.proxyColorMeta = new Float32Array(12 * 4);
     this.lastCpuMs = 0;
   }
 
@@ -48,8 +48,9 @@ export class LiteRayTech {
     const t0 = performance.now();
     this.proxyCount = 0;
     if (this.enabled) {
+      // 1. Pack Hero + visible Satellites + nearest Dynamic Bodies (capped at 8 slots so 50+ bodies never lag GPU!)
       for (const e of engine.entities) {
-        if (!e.visible || e.isFloor || this.proxyCount >= this.maxProxies) continue;
+        if (!e.visible || e.isFloor || this.proxyCount >= 8) continue;
         const b = this.proxyCount * 4;
         this.proxyPosRad[b] = e.position.x;
         this.proxyPosRad[b + 1] = e.position.y;
@@ -60,6 +61,23 @@ export class LiteRayTech {
         this.proxyColorMeta[b + 1] = e.material.albedo[1];
         this.proxyColorMeta[b + 2] = e.material.albedo[2];
         this.proxyColorMeta[b + 3] = e.id;
+        this.proxyCount++;
+      }
+
+      // 2. Pack Static Map Architectural Proxies (Houses, Skyscrapers, Neon Towers)
+      const mapP = engine.worldMap ? engine.worldMap.mapProxies : [];
+      for (let m = 0; m < mapP.length && this.proxyCount < this.maxProxies; m++) {
+        const mp = mapP[m];
+        const b = this.proxyCount * 4;
+        this.proxyPosRad[b] = mp[0];
+        this.proxyPosRad[b + 1] = mp[1];
+        this.proxyPosRad[b + 2] = mp[2];
+        this.proxyPosRad[b + 3] = mp[3];
+
+        this.proxyColorMeta[b] = mp[4];
+        this.proxyColorMeta[b + 1] = mp[5];
+        this.proxyColorMeta[b + 2] = mp[6];
+        this.proxyColorMeta[b + 3] = -200 - m;
         this.proxyCount++;
       }
     }
@@ -122,7 +140,7 @@ export class HyperOptTech {
       } else if (fps > 58) {
         const cap = Math.min(this.manualMaxScale, 0.82);
         this.dynamicScale = Math.min(cap, this.dynamicScale + 0.08 * dt);
-        this.recommendedLod = engine.camera.distance > 5.8 ? 1 : 0;
+        this.recommendedLod = engine.camera.distance > 6.5 ? 1 : 0;
       }
       this.casSharpness = 0.84;
     } else {
