@@ -15,7 +15,7 @@ public final class AstraForgeJavaSDK {
     public static final int DLSS_GEN_2_0 = 20;
 
     private static final float[] SR_SCALES_1_5 = { 1.00f, 0.75f, 0.60f, 0.50f, 0.42f, 0.34f };
-    private static final float[] SR_SCALES_2_0 = { 1.00f, 1.00f, 0.67f, 0.58f, 0.50f, 0.38f };
+    private static final float[] SR_SCALES_2_0 = { 1.00f, 1.00f, 0.75f, 0.64f, 0.54f, 0.44f };
     private static final int[] TEX_W = { 1024, 2048, 4096, 8192 };
     private static final int[] TEX_H = { 1024, 2048, 4096, 4096 };
 

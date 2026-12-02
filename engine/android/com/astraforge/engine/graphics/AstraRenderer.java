@@ -47,6 +47,8 @@ public final class AstraRenderer {
     private final OffscreenFBO sceneFboB = new OffscreenFBO();
     private boolean pingFlip = false;
     private boolean hasHistory = false;
+    private float prevJitterUVX = 0f;
+    private float prevJitterUVY = 0f;
 
     public int surfaceWidth = 1080;
     public int surfaceHeight = 1920;
@@ -287,8 +289,10 @@ public final class AstraRenderer {
         pbrShader.setVec4("u_FlashPosRad", vfx.flashPos.x, vfx.flashPos.y, vfx.flashPos.z, vfx.flashRadius);
         pbrShader.setVec4("u_FlashColorInt", vfx.flashColor.x, vfx.flashColor.y, vfx.flashColor.z, flashInt);
 
-        float jx = isV3 ? (engine.astraSRTech.jitterX * 1.35f) / fboW : 0f;
-        float jy = isV3 ? (engine.astraSRTech.jitterY * 1.35f) / fboH : 0f;
+        float jx = (isV3 && engine.astraSRTech.getMode() > 0) ? (engine.astraSRTech.jitterX * 1.65f) / fboW : 0f;
+        float jy = (isV3 && engine.astraSRTech.getMode() > 0) ? (engine.astraSRTech.jitterY * 1.65f) / fboH : 0f;
+        float currJitterUVX = jx * 0.5f;
+        float currJitterUVY = jy * 0.5f;
         pbrShader.setVec2("u_JitterOffset", jx, jy);
         pbrShader.setFloat("u_AnimWaveAmp", 0f);
         pbrShader.setFloat("u_AnimWavePhase", 0f);
@@ -465,6 +469,7 @@ public final class AstraRenderer {
         skyShader.setVec3("u_CamPos", engine.camera.position);
         skyShader.setVec3("u_SunDir", engine.scene.sunDirection);
         skyShader.setFloat("u_Time", engine.elapsedTimeSec);
+        skyShader.setVec2("u_JitterOffset", jx, jy);
         skyShader.setVec4("u_FlashColorInt", vfx.flashColor.x, vfx.flashColor.y, vfx.flashColor.z, flashInt);
         GLES30.glBindVertexArray(fullscreenVaoId);
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3);
@@ -631,6 +636,12 @@ public final class AstraRenderer {
             : engine.hyperOptTech.getCasSharpness();
 
         postCasShader.setVec2("u_TexelSize", 1.0f / fboW, 1.0f / fboH);
+        postCasShader.setVec2("u_RenderRes", (float) fboW, (float) fboH);
+        postCasShader.setVec4("u_JitterUV",
+            currJitterUVX, currJitterUVY,
+            hasHistory ? prevJitterUVX : currJitterUVX,
+            hasHistory ? prevJitterUVY : currJitterUVY
+        );
         postCasShader.setFloat("u_Sharpness", srSharp);
         postCasShader.setFloat("u_TemporalBlend", hasHistory ? engine.astraSRTech.getTemporalBlend(isV3) : 0f);
         postCasShader.setInt("u_DlssGen", engine.astraSRTech.getGeneration());
@@ -665,6 +676,8 @@ public final class AstraRenderer {
 
         pingFlip = !pingFlip;
         hasHistory = true;
+        prevJitterUVX = currJitterUVX;
+        prevJitterUVY = currJitterUVY;
     }
 
     private void bindMaterialUniforms(Material mat) {

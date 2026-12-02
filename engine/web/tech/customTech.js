@@ -8,21 +8,21 @@
  */
 
 export const ASTRASR_MODES_1_5 = [
-  { id: 0, name: 'Выкл (Native 100%)', scale: 1.00, sharpness: 0.30, temporalBlend: 0.0 },
-  { id: 1, name: 'UltraQ 1.5 (75% ⚡)', scale: 0.75, sharpness: 0.86, temporalBlend: 0.20 },
-  { id: 2, name: 'Quality 1.5 (60% ⚡ Реком.)', scale: 0.60, sharpness: 0.98, temporalBlend: 0.24 },
-  { id: 3, name: 'Balanced 1.5 (50% ⚡)', scale: 0.50, sharpness: 1.08, temporalBlend: 0.27 },
-  { id: 4, name: 'Performance 1.5 (42% ⚡)', scale: 0.42, sharpness: 1.16, temporalBlend: 0.30 },
-  { id: 5, name: 'Ultra Perf 1.5 (34% ⚡)', scale: 0.34, sharpness: 1.24, temporalBlend: 0.33 }
+  { id: 0, name: 'Выкл (Native 100%)', scale: 1.00, sharpness: 0.24, temporalBlend: 0.0 },
+  { id: 1, name: 'UltraQ 1.5 (75% ⚡)', scale: 0.75, sharpness: 0.62, temporalBlend: 0.14 },
+  { id: 2, name: 'Quality 1.5 (60% ⚡ Реком.)', scale: 0.60, sharpness: 0.72, temporalBlend: 0.17 },
+  { id: 3, name: 'Balanced 1.5 (50% ⚡)', scale: 0.50, sharpness: 0.78, temporalBlend: 0.19 },
+  { id: 4, name: 'Performance 1.5 (42% ⚡)', scale: 0.42, sharpness: 0.84, temporalBlend: 0.21 },
+  { id: 5, name: 'Ultra Perf 1.5 (34% ⚡)', scale: 0.34, sharpness: 0.90, temporalBlend: 0.23 }
 ];
 
 export const ASTRASR_MODES_2_0 = [
-  { id: 0, name: 'Выкл (Native 100%)', scale: 1.00, sharpness: 0.28, temporalBlend: 0.0 },
-  { id: 1, name: 'DLAA 2.0 (100% + YCoCg)', scale: 1.00, sharpness: 0.72, temporalBlend: 0.22 },
-  { id: 2, name: 'Quality 2.0 (67% 💎)', scale: 0.67, sharpness: 0.92, temporalBlend: 0.26 },
-  { id: 3, name: 'Balanced 2.0 (58% 💎)', scale: 0.58, sharpness: 0.98, temporalBlend: 0.30 },
-  { id: 4, name: 'Performance 2.0 (50% 💎)', scale: 0.50, sharpness: 1.06, temporalBlend: 0.34 },
-  { id: 5, name: 'Ultra Perf 2.0 (38% 💎)', scale: 0.38, sharpness: 1.16, temporalBlend: 0.38 }
+  { id: 0, name: 'Выкл (Native 100%)', scale: 1.00, sharpness: 0.20, temporalBlend: 0.0 },
+  { id: 1, name: 'DLAA 2.0 (100% 💎)', scale: 1.00, sharpness: 0.48, temporalBlend: 0.15 },
+  { id: 2, name: 'Quality 2.0 (75% 💎)', scale: 0.75, sharpness: 0.60, temporalBlend: 0.18 },
+  { id: 3, name: 'Balanced 2.0 (64% 💎)', scale: 0.64, sharpness: 0.68, temporalBlend: 0.20 },
+  { id: 4, name: 'Performance 2.0 (54% 💎)', scale: 0.54, sharpness: 0.74, temporalBlend: 0.22 },
+  { id: 5, name: 'Ultra Perf 2.0 (44% 💎)', scale: 0.44, sharpness: 0.80, temporalBlend: 0.24 }
 ];
 
 // Default mode list export (DLSS 1.5)

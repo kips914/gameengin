@@ -50,7 +50,7 @@ namespace AstraForge
     public sealed class AstraForgeEngine
     {
         private static readonly float[] SrScales15 = { 1.00f, 0.75f, 0.60f, 0.50f, 0.42f, 0.34f };
-        private static readonly float[] SrScales20 = { 1.00f, 1.00f, 0.67f, 0.58f, 0.50f, 0.38f };
+        private static readonly float[] SrScales20 = { 1.00f, 1.00f, 0.75f, 0.64f, 0.54f, 0.44f };
         private static readonly int[] TexW = { 1024, 2048, 4096, 8192 };
         private static readonly int[] TexH = { 1024, 2048, 4096, 4096 };
 

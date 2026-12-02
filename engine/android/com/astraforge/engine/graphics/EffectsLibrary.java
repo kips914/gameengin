@@ -77,9 +77,9 @@ public final class EffectsLibrary {
     public int ambientEffectId = 0;
 
     public boolean bloomEnabled = true;
-    public float bloomIntensity = 0.72f;
+    public float bloomIntensity = 0.38f;
     public boolean lensFlareEnabled = true;
-    public float flareIntensity = 0.75f;
+    public float flareIntensity = 0.32f;
     public boolean chromaticDispersion = true;
     public boolean cameraShakeEnabled = true;
 

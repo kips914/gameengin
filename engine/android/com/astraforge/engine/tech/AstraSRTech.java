@@ -36,24 +36,24 @@ public final class AstraSRTech implements CustomTechModule {
     public static final String[] MODE_NAMES_2_0 = new String[] {
         "Выкл (100%)",
         "DLAA 2.0 (100%)",
-        "Quality 2.0 (67%)",
-        "Баланс 2.0 (58%)",
-        "Perf 2.0 (50%)",
-        "UltraP 2.0 (38%)"
+        "Quality 2.0 (75%)",
+        "Баланс 2.0 (64%)",
+        "Perf 2.0 (54%)",
+        "UltraP 2.0 (44%)"
     };
 
     // Backwards-compatible alias
     public static final String[] MODE_NAMES = MODE_NAMES_1_5;
 
-    // DLSS 1.5: Strong pixel savings (-44% to -88% GPU pixels!) + extra crisp Fast-CAS 1.5 compensation
+    // DLSS 1.5: Strong pixel savings (-44% to -88% GPU pixels!) + crisp Fast-CAS 1.5 compensation
     private static final float[] SCALES_1_5    = new float[] { 1.00f, 0.75f, 0.60f, 0.50f, 0.42f, 0.34f };
-    private static final float[] SHARPNESS_1_5 = new float[] { 0.30f, 0.86f, 0.98f, 1.08f, 1.16f, 1.24f };
-    private static final float[] TEMPORAL_1_5  = new float[] { 0.00f, 0.20f, 0.24f, 0.27f, 0.30f, 0.33f };
+    private static final float[] SHARPNESS_1_5 = new float[] { 0.24f, 0.62f, 0.72f, 0.78f, 0.84f, 0.90f };
+    private static final float[] TEMPORAL_1_5  = new float[] { 0.00f, 0.14f, 0.17f, 0.19f, 0.21f, 0.23f };
 
-    // DLSS 2.0: Higher native sample density + 9-tap YCoCg statistical TAAU
-    private static final float[] SCALES_2_0    = new float[] { 1.00f, 1.00f, 0.67f, 0.58f, 0.50f, 0.38f };
-    private static final float[] SHARPNESS_2_0 = new float[] { 0.28f, 0.72f, 0.92f, 0.98f, 1.06f, 1.16f };
-    private static final float[] TEMPORAL_2_0  = new float[] { 0.00f, 0.22f, 0.26f, 0.30f, 0.34f, 0.38f };
+    // DLSS 2.0: Bicubic Catmull-Rom 5-Tap + Perceptual Reinhard YCoCg Tight-Chroma TAAU + Post-RCAS 2.0
+    private static final float[] SCALES_2_0    = new float[] { 1.00f, 1.00f, 0.75f, 0.64f, 0.54f, 0.44f };
+    private static final float[] SHARPNESS_2_0 = new float[] { 0.20f, 0.48f, 0.60f, 0.68f, 0.74f, 0.80f };
+    private static final float[] TEMPORAL_2_0  = new float[] { 0.00f, 0.15f, 0.18f, 0.20f, 0.22f, 0.24f };
 
     private int dlssGeneration = GEN_DLSS_1_5;
     private int mode = MODE_QUALITY;

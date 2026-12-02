@@ -438,9 +438,16 @@ export class WebGL2Renderer {
     this.pbrShader.setVec4(gl, 'u_FlashPosRad', fp[0], fp[1], fp[2], fr);
     this.pbrShader.setVec4(gl, 'u_FlashColorInt', fc[0], fc[1], fc[2], flashInt);
 
-    // AstraSR™ 2.0 Sub-Pixel Jitter
-    const jx = (isV3 && engine.astraSR) ? (engine.astraSR.jitterX * 1.35) / rw : 0;
-    const jy = (isV3 && engine.astraSR) ? (engine.astraSR.jitterY * 1.35) / rh : 0;
+    // AstraSR™ 1.5 / 2.0 Sub-Pixel Jitter (paired with exact un-jittering in POST_CAS_FRAG!)
+    const srActive = isV3 && engine.astraSR && engine.astraSR.mode > 0;
+    const jx = srActive ? (engine.astraSR.jitterX * 1.65) / rw : 0;
+    const jy = srActive ? (engine.astraSR.jitterY * 1.65) / rh : 0;
+    const currJitterUVX = jx * 0.5;
+    const currJitterUVY = jy * 0.5;
+    if (this._prevJitterUVX === undefined) {
+      this._prevJitterUVX = 0;
+      this._prevJitterUVY = 0;
+    }
     this.pbrShader.setVec2(gl, 'u_JitterOffset', jx, jy);
     this.pbrShader.setFloat(gl, 'u_AnimWaveAmp', 0.0);
     this.pbrShader.setFloat(gl, 'u_AnimWavePhase', 0.0);
@@ -612,6 +619,7 @@ export class WebGL2Renderer {
     this.skyShader.setVec3(gl, 'u_CamPos', engine.camera.position.x, engine.camera.position.y, engine.camera.position.z);
     this.skyShader.setVec3(gl, 'u_SunDir', engine.sunDir.x, engine.sunDir.y, engine.sunDir.z);
     this.skyShader.setFloat(gl, 'u_Time', engine.elapsedSec);
+    this.skyShader.setVec2(gl, 'u_JitterOffset', jx, jy);
     this.skyShader.setVec4(gl, 'u_FlashColorInt', fc[0], fc[1], fc[2], flashInt);
     gl.bindVertexArray(this.emptyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -820,6 +828,15 @@ export class WebGL2Renderer {
     this.postShader.setInt(gl, 'u_HistoryTex', 1);
 
     this.postShader.setVec2(gl, 'u_TexelSize', 1.0 / rw, 1.0 / rh);
+    this.postShader.setVec2(gl, 'u_RenderRes', rw, rh);
+    this.postShader.setVec4(
+      gl,
+      'u_JitterUV',
+      currJitterUVX,
+      currJitterUVY,
+      this.hasHistory ? this._prevJitterUVX : currJitterUVX,
+      this.hasHistory ? this._prevJitterUVY : currJitterUVY
+    );
     this.postShader.setFloat(gl, 'u_Sharpness', (isV3 && srCfg.id > 0) ? srCfg.sharpness : engine.hyperOpt.casSharpness);
     this.postShader.setFloat(gl, 'u_TemporalBlend', this.hasHistory ? srCfg.temporalBlend : 0.0);
     this.postShader.setInt(gl, 'u_DlssGen', (engine.astraSR && engine.astraSR.generation) ? engine.astraSR.generation : 15);
@@ -859,5 +876,7 @@ export class WebGL2Renderer {
 
     this.pingIndex = prevIdx;
     this.hasHistory = true;
+    this._prevJitterUVX = currJitterUVX;
+    this._prevJitterUVY = currJitterUVY;
   }
 }

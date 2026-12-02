@@ -46,11 +46,11 @@ export class EffectsLibraryManager {
     this.ambientEffectId = 0;
     this.selectedExplosionType = 0;
 
-    // Optical Lens & Glare Suite
+    // Optical Lens & Glare Suite (Physically calibrated — clean highlights, zero VHS bleed!)
     this.bloomEnabled = true;
-    this.bloomIntensity = 0.68;
+    this.bloomIntensity = 0.38;
     this.lensFlareEnabled = true;
-    this.flareIntensity = 0.72;
+    this.flareIntensity = 0.32;
     this.chromaticDispersion = true;
     this.cameraShakeEnabled = true;
 

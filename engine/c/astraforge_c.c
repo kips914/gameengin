@@ -4,7 +4,7 @@
 #include <string.h>
 
 static const float kSrScales15[6] = { 1.00f, 0.75f, 0.60f, 0.50f, 0.42f, 0.34f };
-static const float kSrScales20[6] = { 1.00f, 1.00f, 0.67f, 0.58f, 0.50f, 0.38f };
+static const float kSrScales20[6] = { 1.00f, 1.00f, 0.75f, 0.64f, 0.54f, 0.44f };
 static const int kTexW[4] = { 1024, 2048, 4096, 8192 };
 static const int kTexH[4] = { 1024, 2048, 4096, 4096 };
 

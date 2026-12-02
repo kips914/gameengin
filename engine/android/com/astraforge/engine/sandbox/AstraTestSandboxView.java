@@ -431,7 +431,7 @@ public final class AstraTestSandboxView extends FrameLayout {
         if (dlssTitleLabel != null) {
             dlssTitleLabel.setText(is15
                 ? "Режимы Astra DLSS 1.5 ⚡ (Хорошая графика + Очень сильная оптимизация):"
-                : "Режимы Astra DLSS 2.0 💎 (Ультра сглаживание YCoCg + RCAS 2.0):");
+                : "Режимы Astra DLSS 2.0 💎 (Bicubic 5-Tap + Чистый Perceptual TAAU + RCAS 2.0):");
         }
         glView.queueEvent(new Runnable() {
             public void run() {

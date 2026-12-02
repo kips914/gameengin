@@ -429,6 +429,7 @@ document.querySelectorAll('#ambientVfxGrid .chip').forEach((btn) => {
 });
 
 document.getElementById('chkHdrBloom').addEventListener('change', (e) => {
+  engine.effectsLibrary.bloomEnabled = e.target.checked;
   engine.effectsLibrary.hdrBloomEnabled = e.target.checked;
 });
 document.getElementById('chkLensFlare').addEventListener('change', (e) => {
@@ -445,8 +446,8 @@ const rngBloom = document.getElementById('rngBloom');
 const valBloom = document.getElementById('valBloom');
 rngBloom.addEventListener('input', () => {
   const b = Number(rngBloom.value) / 100;
-  engine.effectsLibrary.bloomStrength = b;
-  engine.effectsLibrary.flareIntensity = b;
+  engine.effectsLibrary.bloomIntensity = b * 0.38;
+  engine.effectsLibrary.flareIntensity = b * 0.32;
   valBloom.textContent = b.toFixed(2) + '×';
 });
 
@@ -607,7 +608,7 @@ function applyDlssGenerationUI(gen) {
   if (dlssModesHeading) {
     dlssModesHeading.textContent = is15
       ? 'Режимы Astra DLSS 1.5 ⚡ (Хорошая графика + Максимальный FPS)'
-      : 'Режимы Astra DLSS 2.0 💎 (Ультра сглаживание YCoCg + RCAS 2.0)';
+      : 'Режимы Astra DLSS 2.0 💎 (Bicubic 5-Tap + Чистый Perceptual YCoCg TAAU + RCAS 2.0)';
   }
   const modes = engine.astraSR.getActiveModesList();
   document.querySelectorAll('#astraSrGrid .chip').forEach((b) => {
