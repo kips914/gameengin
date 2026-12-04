@@ -1,0 +1,174 @@
+{
+  "format": "AstraForgeScene",
+  "version": 6,
+  "name": "Script follows physics through animated parent",
+  "environment": {
+    "map": 0,
+    "sunAzimuth": 42,
+    "sunElevation": 52
+  },
+  "assets": [],
+  "objects": [
+    {
+      "id": "moving",
+      "name": "Animated parent",
+      "shape": 0,
+      "material": 1,
+      "position": [
+        3,
+        1,
+        -2
+      ],
+      "rotation": [
+        15,
+        30,
+        10
+      ],
+      "scale": [
+        2,
+        1.5,
+        0.75
+      ],
+      "visible": true,
+      "parentId": null,
+      "components": [
+        {
+          "type": "TransformAnimation",
+          "duration": 2,
+          "loop": true,
+          "keys": [
+            {
+              "time": 0,
+              "position": [
+                0,
+                0,
+                0
+              ],
+              "rotation": [
+                0,
+                0,
+                0
+              ],
+              "scale": [
+                1,
+                1,
+                1
+              ]
+            },
+            {
+              "time": 2,
+              "position": [
+                1,
+                0.5,
+                -1
+              ],
+              "rotation": [
+                30,
+                80,
+                45
+              ],
+              "scale": [
+                1.2,
+                0.8,
+                1.1
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "child",
+      "name": "Follower",
+      "shape": 1,
+      "material": 4,
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "visible": true,
+      "parentId": "moving",
+      "components": [
+        {
+          "type": "Script",
+          "source": "// Trusted code only; the sphere is object #3 in this scene.\nfunction update(dt, self) {\n  const target = self.bodyForNode(2);\n  if (target === null) return;\n  const p = self.worldToParent(target.position.x, target.position.y + 2, target.position.z);\n  self.x = p.x; self.y = p.y; self.z = p.z;\n}\n"
+        }
+      ]
+    },
+    {
+      "id": "ball",
+      "name": "Сфера",
+      "shape": 1,
+      "material": 4,
+      "position": [
+        0,
+        3,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": true,
+      "parentId": null,
+      "components": [
+        {
+          "type": "RigidBody",
+          "mode": "dynamic",
+          "mass": 1,
+          "restitution": 0.3,
+          "friction": 0.5
+        }
+      ]
+    },
+    {
+      "id": "platform",
+      "name": "Платформа",
+      "shape": 0,
+      "material": 6,
+      "position": [
+        0,
+        -0.5,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        5
+      ],
+      "scale": [
+        2,
+        2,
+        2
+      ],
+      "visible": true,
+      "parentId": null,
+      "components": [
+        {
+          "type": "RigidBody",
+          "mode": "static",
+          "mass": 1,
+          "restitution": 0.2,
+          "friction": 0.5
+        }
+      ]
+    }
+  ]
+}

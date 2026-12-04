@@ -9,6 +9,7 @@ import zlib
 
 ABIS={'arm64-v8a':(2,183),'armeabi-v7a':(1,40),'x86_64':(2,62),'x86':(1,3)}
 SCRIPT_SYMBOL=b'Java_com_astraforge_engine_core_NativeSceneRuntime_createNative'
+SCRIPT_PHYSICS_SYMBOL=b'Java_com_astraforge_engine_core_NativeSceneRuntime_tickWithPhysicsNative'
 CORE_SYMBOL=b'Java_com_astraforge_engine_core_NativeSceneAnimation_'
 WORLD_RAY_SYMBOL=b'Java_com_astraforge_engine_core_NativeSphereWorld_raycastWorldNative'
 WORLD_RAY_BATCH_SYMBOL=b'Java_com_astraforge_engine_core_NativeSphereWorld_raycastWorldBatchNative'
@@ -44,7 +45,7 @@ def verify_page_alignment(data, name):
     if not loads: raise ValueError('ELF has no LOAD segments: '+name)
 
 
-def verify(path, require_script=False, require_16k_pages=False, require_world_ray=False):
+def verify(path, require_script=False, require_16k_pages=False, require_world_ray=False, require_script_physics=False):
     try:
         with zipfile.ZipFile(path) as apk:
             names=apk.namelist()
@@ -60,6 +61,7 @@ def verify(path, require_script=False, require_16k_pages=False, require_world_ra
                 if kind!=3 or actual!=machine: raise ValueError('Wrong ELF type or machine for '+abi+': '+str(actual))
                 if CORE_SYMBOL not in data: raise ValueError('Animation JNI symbols missing: '+name)
                 if require_script and SCRIPT_SYMBOL not in data: raise ValueError('Script JNI symbol missing: '+name)
+                if require_script_physics and SCRIPT_PHYSICS_SYMBOL not in data: raise ValueError('Script physics JNI symbol missing: '+name)
                 if require_world_ray and WORLD_RAY_SYMBOL not in data: raise ValueError('World ray JNI symbol missing: '+name)
                 if require_world_ray and WORLD_RAY_BATCH_SYMBOL not in data: raise ValueError('World ray batch JNI symbol missing: '+name)
                 if require_16k_pages: verify_page_alignment(data,name)
@@ -69,9 +71,9 @@ def verify(path, require_script=False, require_16k_pages=False, require_world_ra
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('apk',type=Path);parser.add_argument('--require-script',action='store_true');parser.add_argument('--require-16k-pages',action='store_true');parser.add_argument('--require-world-ray',action='store_true')
+    parser.add_argument('apk',type=Path);parser.add_argument('--require-script',action='store_true');parser.add_argument('--require-16k-pages',action='store_true');parser.add_argument('--require-world-ray',action='store_true');parser.add_argument('--require-script-physics',action='store_true')
     args=parser.parse_args()
-    try: abis=verify(args.apk,args.require_script,args.require_16k_pages,args.require_world_ray)
+    try: abis=verify(args.apk,args.require_script,args.require_16k_pages,args.require_world_ray,args.require_script_physics)
     except ValueError as ex: parser.exit(1,'ABI check failed: '+str(ex)+'\n')
     print('ELF header and JNI symbol checks passed:',', '.join(abis))
     print('This check alone does not prove an Android toolchain, Bionic linking or device execution.')

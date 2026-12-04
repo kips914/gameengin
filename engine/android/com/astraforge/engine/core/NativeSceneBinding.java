@@ -12,6 +12,8 @@ public final class NativeSceneBinding implements AutoCloseable {
     private final float[] matrix=new float[16];
     private final boolean[] physicsOwned, physicsProtected;
     private final boolean projectManaged;
+    private ProjectSpherePhysics mappedPhysics;
+    private int[] bodyNodes,staticNodes;
     public NativeSceneBinding(NativeSceneRuntime runtime,Entity[] entities) {
         this(runtime,entities,null,null,false);
     }
@@ -52,6 +54,15 @@ public final class NativeSceneBinding implements AutoCloseable {
         for(int i=0;i<entities.length;i++) if(!physicsOwned[i]) {System.arraycopy(matrices,i*16,matrix,0,16);entities[i].setStaticProjectMatrix(matrix);}
     }
     /** Advances scripts and animation, then commits a full world-matrix snapshot. */
-    public void advance(double dt) {validateEntities();runtime.tick(dt);apply();}
+    public void advance(double dt) {advance(dt,null);}
+    void advance(double dt,ProjectSpherePhysics physics) {
+        validateEntities();validatePhysics(physics);
+        if(physics==null) {mappedPhysics=null;bodyNodes=null;staticNodes=null;runtime.tick(dt);}
+        else {
+            if(mappedPhysics!=physics) {bodyNodes=physics.bodyNodes(entities);staticNodes=physics.staticNodes(entities);mappedPhysics=physics;}
+            physics.advanceScripts(runtime,dt,bodyNodes,staticNodes);
+        }
+        apply();
+    }
     public void close() {runtime.close();}
 }

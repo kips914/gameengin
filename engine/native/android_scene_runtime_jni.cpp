@@ -5,6 +5,7 @@
 #include <thread>
 #include <vector>
 #include "scene_runtime.hpp"
+#include "script_physics_query.hpp"
 
 namespace {
 constexpr unsigned MaxScenes=8;
@@ -89,6 +90,24 @@ extern "C" JNIEXPORT void JNICALL Java_com_astraforge_engine_core_NativeSceneRun
 }
 extern "C" JNIEXPORT void JNICALL Java_com_astraforge_engine_core_NativeSceneRuntime_tickNative(JNIEnv* env,jclass,jlong handle,jdouble dt) {
     std::lock_guard<std::mutex> lock(mutex);Slot* slot=lookup(env,handle);if(slot)error(env,slot->scene->tick(dt));
+}
+extern "C" JNIEXPORT void JNICALL Java_com_astraforge_engine_core_NativeSceneRuntime_tickWithPhysicsNative(
+    JNIEnv* env,jclass,jlong handle,jdouble dt,jfloatArray bodies,jintArray types,jfloatArray shapes,jintArray nodes,jintArray staticNodes) {
+    std::lock_guard<std::mutex> lock(mutex);Slot* slot=lookup(env,handle);if(!slot)return;
+    if(!bodies||!types||!shapes||!nodes||!staticNodes){error(env,astra_scene::Status::InvalidInput);return;}
+    const jsize n=env->GetArrayLength(bodies),m=env->GetArrayLength(types);
+    if(n%13 || n/13>128 || m>128 || env->GetArrayLength(shapes)!=m*10 || env->GetArrayLength(nodes)!=n/13 || env->GetArrayLength(staticNodes)!=m){error(env,astra_scene::Status::InvalidInput);return;}
+    jfloat rawBodies[128*13],rawShapes[128*10];jint rawTypes[128],rawNodes[128],rawStaticNodes[128];int shapeTypes[128],bodyNodes[128],shapeNodes[128];
+    if(n){env->GetFloatArrayRegion(bodies,0,n,rawBodies);env->GetIntArrayRegion(nodes,0,n/13,rawNodes);}
+    if(m){env->GetIntArrayRegion(types,0,m,rawTypes);env->GetFloatArrayRegion(shapes,0,m*10,rawShapes);env->GetIntArrayRegion(staticNodes,0,m,rawStaticNodes);}
+    if(env->ExceptionCheck())return;
+    for(jsize i=0;i<m;i++){shapeTypes[i]=rawTypes[i];shapeNodes[i]=rawStaticNodes[i];}
+    for(jsize i=0;i<n/13;i++)bodyNodes[i]=rawNodes[i];
+    astra_script_physics::Snapshot snapshot;
+    if(!snapshot.initialize(rawBodies,static_cast<std::size_t>(n/13),shapeTypes,rawShapes,static_cast<std::size_t>(m),bodyNodes,shapeNodes,slot->scene->nodeCount())) {
+        error(env,astra_scene::Status::InvalidInput);return;
+    }
+    auto raycaster=snapshot.raycaster();error(env,slot->scene->tick(dt,&raycaster));
 }
 extern "C" JNIEXPORT jfloatArray JNICALL Java_com_astraforge_engine_core_NativeSceneRuntime_matricesNative(JNIEnv* env,jclass,jlong handle) {
     std::lock_guard<std::mutex> lock(mutex);Slot* slot=lookup(env,handle);if(!slot)return nullptr;

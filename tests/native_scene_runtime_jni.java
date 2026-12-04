@@ -51,6 +51,12 @@ class NativeSceneRuntimeJniTest {
         transforms.start();transforms.tick(.1);float[] transformed=transforms.matrices();
         check(Math.abs(transformed[28]-5)<1e-5 && Math.abs(transformed[29]-4)<1e-5);
         check(transforms.scriptResult(0)[2]==1);transforms.close();
+        NativeSceneRuntime conversions=new NativeSceneRuntime();
+        conversions.addNode(-1,root);conversions.addNode(0,child);
+        check(conversions.addScript(0,js("function update(dt,self){self.x+=1;}"))==NativeSceneRuntime.SCRIPT_OK);
+        check(conversions.addScript(1,js("let saved;function update(dt,self){let f=saved||self.worldToParent;saved=self.worldToParent;self.x=f(10,0,0).x;}"))==NativeSceneRuntime.SCRIPT_OK);
+        conversions.start();conversions.tick(.1);check(conversions.matrices()[28]==11);
+        conversions.tick(.1);check(conversions.matrices()[28]==11 && conversions.scriptResult(1)[2]==1);conversions.close();
         NativeSceneRuntime invalidTransform=new NativeSceneRuntime();invalidTransform.addNode(-1,root);
         check(invalidTransform.addScript(0,js("function update(dt,self){self.x=99;self.rotation.z=42;self.scale.x=0;}"))==NativeSceneRuntime.SCRIPT_OK);
         invalidTransform.start();invalidTransform.tick(.1);transformed=invalidTransform.matrices();

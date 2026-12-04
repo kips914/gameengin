@@ -13,7 +13,8 @@ public final class ProjectSpherePhysics {
         this(entities,bodies,types,shapes,materials,new Entity[0]);
     }
     public ProjectSpherePhysics(Entity[] entities,float[] bodies,int[] types,float[] shapes,float[] materials,Entity[] staticEntities) {
-        if(entities==null || staticEntities==null || bodies==null || types==null || shapes==null || materials==null || bodies.length!=entities.length*13 || shapes.length!=types.length*10 || materials.length!=types.length*2 || staticEntities.length>types.length)
+        if(entities==null || staticEntities==null || bodies==null || types==null || shapes==null || materials==null ||
+           entities.length>128 || types.length>128 || bodies.length!=entities.length*13 || shapes.length!=types.length*10 || materials.length!=types.length*2 || staticEntities.length>types.length)
             throw new IllegalArgumentException("Invalid project sphere physics inputs");
         this.entities=entities.clone();this.staticEntities=staticEntities.clone();this.bodies=bodies.clone();this.types=types.clone();this.shapes=shapes.clone();this.materials=materials.clone();
         for(int i=0;i<entities.length;i++) {
@@ -24,6 +25,15 @@ public final class ProjectSpherePhysics {
             if(staticEntities[i]==null || owns(staticEntities[i]))throw new IllegalArgumentException("Invalid static physics entity");
             for(int j=0;j<i;j++)if(staticEntities[i]==staticEntities[j])throw new IllegalArgumentException("Duplicate static physics entity");
         }
+        for(int i=0;i<types.length;i++) {
+            float restitution=this.materials[2*i],friction=this.materials[2*i+1];
+            if(this.types[i]<0 || this.types[i]>2 || Float.isNaN(restitution) || Float.isNaN(friction) ||
+               restitution<0 || restitution>1 || friction<0 || friction>2)
+                throw new IllegalArgumentException("Invalid project collider or material");
+        }
+        // An empty batch validates the whole copied world without stepping it or
+        // touching entity matrices. This requires the matching native library.
+        NativeSphereWorld.raycastWorldBatch(this.bodies,this.types,this.shapes,null,null,new float[0],new int[0]);
         matrices=new float[entities.length][16];
         for(int i=0;i<entities.length;i++)System.arraycopy(entities[i].modelMatrix.m,0,matrices[i],0,16);
     }
@@ -38,7 +48,7 @@ public final class ProjectSpherePhysics {
     }
     /** Read the last completed physics state. Call on the owning engine/GL thread,
      * never concurrently with advance. Body indices and colliders use the same
-     * ordering as the constructor arrays. This is not available from Script. */
+     * ordering as the constructor arrays. Script has a separate bounded query API. */
     public NativeSphereWorld.WorldRayHit raycast(float[] ray,float maxDistance,int ignoreBody) {
         return NativeSphereWorld.raycastWorld(bodies,types,shapes,null,null,ray,maxDistance,ignoreBody);
     }
@@ -49,6 +59,23 @@ public final class ProjectSpherePhysics {
         if(hit.kind==NativeSphereWorld.HIT_BODY)return hit.index<entities.length?entities[hit.index]:null;
         if(hit.kind==NativeSphereWorld.HIT_STATIC)return hit.index<staticEntities.length?staticEntities[hit.index]:null;
         return null;
+    }
+    // Map by identity, not Entity.id: native scene uses parent-first indices.
+    // Unrepresented bodies/extra colliders (e.g. the floor) remain unmapped.
+    private static int[] nodeMap(Entity[] physicsEntities,int count,Entity[] nodes) {
+        int[] result=new int[count];
+        for(int i=0;i<count;i++) {
+            result[i]=-1;
+            if(i<physicsEntities.length)for(int j=0;j<nodes.length;j++)
+                if(physicsEntities[i]==nodes[j]) {result[i]=j;break;}
+        }
+        return result;
+    }
+    int[] bodyNodes(Entity[] nodes) {return nodeMap(entities,entities.length,nodes);}
+    int[] staticNodes(Entity[] nodes) {return nodeMap(staticEntities,types.length,nodes);}
+    // Invoked after the physics step by the project binding on the GL thread.
+    void advanceScripts(NativeSceneRuntime runtime,double dt,int[] bodyNodes,int[] staticNodes) {
+        runtime.tickWithPhysics(dt,bodies,types,shapes,bodyNodes,staticNodes);
     }
     public void advance(double dt) {
         if(Double.isNaN(dt)||Double.isInfinite(dt)||dt<0)throw new IllegalArgumentException("Invalid frame interval");

@@ -47,6 +47,7 @@ static float projectWorld[ASTRA_PROJECT_COUNT > 0 ? ASTRA_PROJECT_COUNT : 1][16]
 static double projectTime = 0.0;
 static AstraProjectSpherePhysics projectPhysics;
 #ifdef ASTRA_PROJECT_SCRIPT_RUNTIME
+#include "../engine/native/script_physics_query.hpp"
 static AstraProjectScriptScene projectScriptScene;
 static uint32_t reportedScriptFailures=0;
 static const wchar_t* projectScriptStatus(astra_script::Status status) {
@@ -2111,7 +2112,9 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int nCmdShow) {
 #ifdef ASTRA_PROJECT_BUILD
     g_App.map = ASTRA_PROJECT_MAP;
     g_App.activeTrafficCount = 0;
-    projectPhysics.initialize(ASTRA_PHYSICS_BODIES,ASTRA_PHYSICS_ENTITIES,ASTRA_PHYSICS_COUNT,ASTRA_PHYSICS_TYPES,ASTRA_PHYSICS_STATICS,ASTRA_PHYSICS_STATIC_COUNT,ASTRA_PHYSICS_MATERIALS,ASTRA_PHYSICS_STATIC_ENTITIES);
+    if(!projectPhysics.initialize(ASTRA_PHYSICS_BODIES,ASTRA_PHYSICS_ENTITIES,ASTRA_PHYSICS_COUNT,ASTRA_PHYSICS_TYPES,ASTRA_PHYSICS_STATICS,ASTRA_PHYSICS_STATIC_COUNT,ASTRA_PHYSICS_MATERIALS,ASTRA_PHYSICS_STATIC_ENTITIES)) {
+        MessageBoxW(g_App.hwnd,L"Project physics inputs are invalid.",L"AstraForge",MB_OK|MB_ICONERROR);timeEndPeriod(1);return 1;
+    }
     for(int i=0;i<ASTRA_PROJECT_COUNT;i++)std::memcpy(projectWorld[i],ASTRA_PROJECT_OBJECTS[i].model,sizeof(projectWorld[i]));
 #ifdef ASTRA_PROJECT_SCRIPT_RUNTIME
     if(MessageBoxW(g_App.hwnd,L"This scene contains JavaScript. Scripts are not an OS security sandbox. Run only code you trust. Continue?",L"AstraForge Script Warning",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)!=IDYES){timeEndPeriod(1);return 1;}
@@ -2200,8 +2203,18 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int nCmdShow) {
         double cpuStart=0, cpuEnd=0;
         bool cpuAvailable=readRenderThreadCpuMs(cpuStart);
 #ifdef ASTRA_PROJECT_BUILD
+        // Physics first on both Windows and Android. Script queries observe the
+        // completed fixed steps for this frame; there is no interpolated state.
+        if(ASTRA_PHYSICS_COUNT) {
+            LARGE_INTEGER physicsStart{},physicsEnd{};
+            bool projectClock=qpcFreq.QuadPart>0 && QueryPerformanceCounter(&physicsStart);
+            if(!projectPhysics.advance(dt)) {MessageBoxW(g_App.hwnd,L"Project physics failed due to invalid state.",L"AstraForge",MB_OK|MB_ICONERROR);break;}
+            g_App.projectPhysicsWallMs=projectClock && QueryPerformanceCounter(&physicsEnd) && physicsEnd.QuadPart>=physicsStart.QuadPart
+                ? 1000.0*(physicsEnd.QuadPart-physicsStart.QuadPart)/(double)qpcFreq.QuadPart : -1.0;
+        }
 #ifdef ASTRA_PROJECT_SCRIPT_RUNTIME
-        if(!projectScriptScene.advance(dt,projectWorld)) {
+        auto scriptRaycaster=astra_script_physics::project(projectPhysics);
+        if(!projectScriptScene.advance(dt,projectWorld,ASTRA_PHYSICS_STATIC_COUNT?&scriptRaycaster:nullptr)) {
             MessageBoxW(g_App.hwnd,L"Script scene transform exceeded runtime limits.",L"AstraForge",MB_OK|MB_ICONERROR);break;
         }
         for(int i=0;i<ASTRA_PROJECT_SCRIPT_COUNT;i++) {
@@ -2219,12 +2232,12 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int nCmdShow) {
         }
 #endif
         if(ASTRA_PHYSICS_COUNT) {
-            LARGE_INTEGER physicsStart{},physicsEnd{};
-            bool projectClock=qpcFreq.QuadPart>0 && QueryPerformanceCounter(&physicsStart);
-            if(!projectPhysics.advance(dt)) {MessageBoxW(g_App.hwnd,L"Project physics failed due to invalid state.",L"AstraForge",MB_OK|MB_ICONERROR);break;}
-            projectPhysics.apply(projectWorld);
-            g_App.projectPhysicsWallMs=projectClock && QueryPerformanceCounter(&physicsEnd) && physicsEnd.QuadPart>=physicsStart.QuadPart
-                ? 1000.0*(physicsEnd.QuadPart-physicsStart.QuadPart)/(double)qpcFreq.QuadPart : -1.0;
+            LARGE_INTEGER applyStart{},applyEnd{};
+            bool applyClock=qpcFreq.QuadPart>0 && QueryPerformanceCounter(&applyStart);
+            if(!projectPhysics.apply(projectWorld,ASTRA_PROJECT_COUNT)) {MessageBoxW(g_App.hwnd,L"Project physics node mapping is invalid.",L"AstraForge",MB_OK|MB_ICONERROR);break;}
+            if(g_App.projectPhysicsWallMs>=0 && applyClock && QueryPerformanceCounter(&applyEnd) && applyEnd.QuadPart>=applyStart.QuadPart)
+                g_App.projectPhysicsWallMs+=1000.0*(applyEnd.QuadPart-applyStart.QuadPart)/(double)qpcFreq.QuadPart;
+            else g_App.projectPhysicsWallMs=-1.0;
         }
 #endif
         g_App.stepSimulation((float)dt,frameInterval);

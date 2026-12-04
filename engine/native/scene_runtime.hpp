@@ -94,19 +94,26 @@ public:
     // Invalid intervals or animation transforms do not mutate time or output.
     // Each script commits independently; errors disable only that script and
     // retain its prior transform. Script internal state is never rolled back.
-    Status tick(double dt) {
+    Status tick(double dt,const astra_script::Raycaster* raycaster=nullptr) {
         if(!running)return Status::InvalidState;
         if(!std::isfinite(dt)||dt<0||dt>.25||!std::isfinite(time+dt))return Status::InvalidInput;
         float candidate[MaxNodes][16];
         const double nextTime=time+dt;
         if(!compose(nextTime,candidate))return Status::TransformFailure;
+        // Capture every script's parent before any script can mutate the scene.
+        // This gives order-independent conversions, including animated ancestors.
+        float parentFrames[MaxScripts][16];
+        for(int i=0;i<scriptCount;i++) {
+            int parent=nodes[scripts[i].node].parent;
+            if(parent>=0)std::memcpy(parentFrames[i],candidate[parent],sizeof(parentFrames[i]));
+        }
         time=nextTime;std::memcpy(world,candidate,count*sizeof(world[0]));
         for(int i=0;i<scriptCount;i++) {
             Entry& e=scripts[i];if(!e.enabled)continue;
             AstraAnimationNode& n=nodes[e.node];
             astra_script::Transform next{n.position[0],n.position[1],n.position[2],
                 n.rotation[0],n.rotation[1],n.rotation[2],n.scale[0],n.scale[1],n.scale[2]};
-            e.status=e.vm.tick(dt,next);
+            e.status=e.vm.tick(dt,next,raycaster,n.parent<0?nullptr:parentFrames[i]);
             if(e.status!=astra_script::Status::Ok){e.enabled=false;continue;}
             float savedPosition[3],savedRotation[3],savedScale[3];
             std::memcpy(savedPosition,n.position,sizeof(savedPosition));std::memcpy(savedRotation,n.rotation,sizeof(savedRotation));std::memcpy(savedScale,n.scale,sizeof(savedScale));

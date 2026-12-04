@@ -15,6 +15,11 @@ class ProjectScriptPhysicsJniTest {
         try {badMapping.start(e);throw new AssertionError();}catch(IllegalStateException expected){}
         check(!badMapping.isStarted()); // rejected mapping releases its VM
         e.script.start(e);
+        float[] physicsBodies;
+        try {
+            java.lang.reflect.Field f=ProjectSpherePhysics.class.getDeclaredField("bodies");f.setAccessible(true);
+            physicsBodies=(float[])f.get(e.physics);
+        } catch(ReflectiveOperationException ex) {throw new AssertionError(ex);}
         for(int frame=0;frame<500;frame++) {
             float dt=frame==100?.25f:1.f/60.f;
             e.advance(dt);
@@ -24,6 +29,19 @@ class ProjectScriptPhysicsJniTest {
             hit=e.physics.raycast(new float[]{0,10,0,0,-1,0},20,0);
             check(hit!=null && e.physics.entityForHit(hit)==entities[3]);
             hit=e.physics.raycast(new float[]{20,0,0,0,-1,0},20,-1);check(hit!=null && e.physics.entityForHit(hit)==null);
+            if(Boolean.getBoolean("af.follow")) {
+                float[] follower=entities[1].modelMatrix.m;
+                check(Math.abs(follower[12]-physicsBodies[0])<2e-4 && Math.abs(follower[13]-(physicsBodies[1]+2))<2e-4 && Math.abs(follower[14]-physicsBodies[2])<2e-4);
+            }
+            if(Boolean.getBoolean("af.raycast")) {
+                hit=e.physics.raycast(new float[]{0,10,0,0,-1,0},20,-1);
+                check(hit!=null && Math.abs(entities[0].modelMatrix.m[12]-hit.distance)<1e-5 &&
+                    Math.abs(entities[0].modelMatrix.m[14]-physicsBodies[1])<1e-5 &&
+                    Math.abs(entities[0].modelMatrix.m[0]-(1+Math.min(Math.abs(physicsBodies[4])*.01,.5)))<1e-5);
+                hit=e.physics.raycast(new float[]{0,10,0,0,-1,0},20,0);
+                check(hit!=null && Math.abs(entities[0].modelMatrix.m[13]-hit.point[1])<1e-5 &&
+                    Math.abs(hit.point[1]-(-.5+1.24/Math.cos(5*Math.PI/180)))<1e-5);
+            }
             try {e.physics.raycast(new float[]{0,0,0,0,0,0},20,-1);throw new AssertionError();}catch(IllegalArgumentException expected){}
             if(frame==0||frame==59||frame==239||frame==499) {
                 for(Entity entity:e.scene.entities)for(float v:entity.modelMatrix.m)System.out.printf(Locale.US,"%.9g ",v);

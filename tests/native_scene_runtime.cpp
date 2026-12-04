@@ -24,6 +24,13 @@ int main(){
  ScriptResult result;assert(scene.scriptResult(1,result)&&result.node==1&&!result.enabled&&result.status==astra_script::Status::ScriptError);
  assert(scene.tick(std::numeric_limits<double>::infinity())==Status::InvalidInput && scene.elapsed()==.25);
  assert(scene.tick(.25)==Status::Ok&&scene.matrix(1,m)&&m[12]==4);
+ // Scripts see the same pre-script parent snapshot, independent of execution order.
+ Runtime parentFrame;assert(parentFrame.addNode(root,i)==Status::Ok && parentFrame.addNode(child,i)==Status::Ok);
+ assert(add(parentFrame,0,"function update(dt,self){self.x+=1;}",detail)==Status::Ok);
+ assert(add(parentFrame,1,"let saved;function update(dt,self){let f=saved||self.worldToParent;saved=self.worldToParent;let p=f(10,0,0);self.x=p.x;}",detail)==Status::Ok);
+ assert(parentFrame.start()==Status::Ok && parentFrame.tick(.1)==Status::Ok && parentFrame.matrix(1,m) && m[12]==11);
+ assert(parentFrame.tick(.1)==Status::Ok && parentFrame.matrix(1,m) && m[12]==11);
+ assert(parentFrame.scriptResult(1,result)&&result.enabled);
  Runtime interrupted;assert(interrupted.addNode(root,i)==Status::Ok);
  assert(add(interrupted,0,"function update(dt,self){while(true){}}",detail,{8*1024*1024,2})==Status::Ok);
  assert(interrupted.start()==Status::Ok&&interrupted.tick(.1)==Status::Ok);

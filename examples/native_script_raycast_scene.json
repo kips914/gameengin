@@ -1,0 +1,174 @@
+{
+  "format": "AstraForgeScene",
+  "version": 6,
+  "name": "Script raycast observes project sphere physics",
+  "environment": {
+    "map": 0,
+    "sunAzimuth": 42,
+    "sunElevation": 52
+  },
+  "assets": [],
+  "objects": [
+    {
+      "id": "moving",
+      "name": "Raycast marker",
+      "shape": 0,
+      "material": 1,
+      "position": [
+        4,
+        1,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": true,
+      "parentId": null,
+      "components": [
+        {
+          "type": "Script",
+          "source": "// Trusted code only; not a security sandbox.\nfunction update(dt, self) {\n  const nearest = self.raycast(0, 10, 0, 0, -1, 0, 20);\n  const platform = self.raycast(0, 10, 0, 0, -1, 0, 20, 0);\n  const floor = self.raycast(20, 0, 0, 0, -1, 0, 20);\n  const bodyOnly = self.raycast(0, 10, 0, 0, -1, 0, 20, -1, 1);\n  const staticOnly = self.raycast(0, 10, 0, 0, -1, 0, 20, -1, 2);\n  // Parent-first node index 2 is the sphere in this exported scene.\n  const body = self.bodyForNode(2);\n  if (self.bodyCount !== 1 || nearest === null || platform === null || body === null || body.index !== 0 || body.nodeIndex !== 2 || self.bodyForNode(3) !== null)\n    throw new Error('Expected project physics');\n  if (nearest.kind !== 0 || nearest.nodeIndex !== 2 || platform.nodeIndex !== 3 || floor === null || floor.nodeIndex !== -1)\n    throw new Error('Unexpected ray mapping');\n  if (bodyOnly === null || bodyOnly.kind !== 0 || bodyOnly.index !== body.index ||\n      staticOnly === null || staticOnly.kind !== 1 || staticOnly.nodeIndex !== 3 ||\n      Math.abs(staticOnly.distance - platform.distance) > 0.00001)\n    throw new Error('Unexpected filtered ray');\n  self.x = nearest.distance;\n  self.y = platform.point.y;\n  self.z = body.position.y;\n  self.scale.x = 1 + Math.min(Math.abs(body.velocity.y) * 0.01, 0.5);\n}\n"
+        }
+      ]
+    },
+    {
+      "id": "child",
+      "name": "Animated child",
+      "shape": 1,
+      "material": 4,
+      "position": [
+        2,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "visible": true,
+      "parentId": "moving",
+      "components": [
+        {
+          "type": "TransformAnimation",
+          "duration": 2,
+          "loop": true,
+          "keys": [
+            {
+              "time": 0,
+              "position": [
+                0,
+                0,
+                0
+              ],
+              "rotation": [
+                0,
+                0,
+                0
+              ],
+              "scale": [
+                1,
+                1,
+                1
+              ]
+            },
+            {
+              "time": 2,
+              "position": [
+                0,
+                0,
+                0
+              ],
+              "rotation": [
+                0,
+                360,
+                0
+              ],
+              "scale": [
+                1,
+                1,
+                1
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ball",
+      "name": "Сфера",
+      "shape": 1,
+      "material": 4,
+      "position": [
+        0,
+        3,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": true,
+      "parentId": null,
+      "components": [
+        {
+          "type": "RigidBody",
+          "mode": "dynamic",
+          "mass": 1,
+          "restitution": 0.3,
+          "friction": 0.5
+        }
+      ]
+    },
+    {
+      "id": "platform",
+      "name": "Платформа",
+      "shape": 0,
+      "material": 6,
+      "position": [
+        0,
+        -0.5,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        5
+      ],
+      "scale": [
+        2,
+        2,
+        2
+      ],
+      "visible": true,
+      "parentId": null,
+      "components": [
+        {
+          "type": "RigidBody",
+          "mode": "static",
+          "mass": 1,
+          "restitution": 0.2,
+          "friction": 0.5
+        }
+      ]
+    }
+  ]
+}

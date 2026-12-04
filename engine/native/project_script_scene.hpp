@@ -44,9 +44,9 @@ public:
         for(int i=0;i<scene.nodeCount();i++)if(!scene.matrix(i,world[i]))return false;
         return true;
     }
-    bool advance(double dt,float (*world)[16]) {
+    bool advance(double dt,float (*world)[16],const astra_script::Raycaster* raycaster=nullptr) {
         if(!ready || (!world && scene.nodeCount()))return failed(Phase::Frame,-1,-1,astra_scene::Status::InvalidState);
-        auto status=scene.tick(dt);
+        auto status=scene.tick(dt,raycaster);
         if(status!=astra_scene::Status::Ok)return failed(Phase::Frame,-1,-1,status);
         if(!copy(world))return failed(Phase::Frame,-1,-1,astra_scene::Status::InvalidState);
         return true;

@@ -5,13 +5,13 @@ import tempfile
 import zipfile
 
 INCLUDE_PATHS = [
-    "ИНСТРУКЦИЯ.md", "README.md", "RELEASE_NOTES_v3.5.0.md", "RELEASE_NOTES_v3.5.9.md", "docs",
+    "ИНСТРУКЦИЯ.md", "README.md", "RELEASE_NOTES_v3.5.0.md", "RELEASE_NOTES_v3.5.9.md", "RELEASE_NOTES_v3.6.0.md", "docs",
     "AstraForge3D-Studio-PC.exe", "AstraForge3D-PC-Benchmark.exe",
     "AstraForge3D-TestApp-Dev.apk", "AstraForge3D-TestApp.apk",
     "pc-benchmark", "engine", "studio", "visual-editor", "tests", "tools", "examples", "android-test-app",
 ]
 REQUIRED_ENTRIES = [
-    'ИНСТРУКЦИЯ.md', 'README.md', 'RELEASE_NOTES_v3.5.9.md', 'docs/native-validation.md',
+    'ИНСТРУКЦИЯ.md', 'README.md', 'RELEASE_NOTES_v3.5.9.md', 'RELEASE_NOTES_v3.6.0.md', 'docs/native-validation.md',
     'tools/build_scene.py', 'tools/prepare_project_meshes.mjs', 'engine/native/sphere_world_query.hpp',
     'engine/third_party/quickjs/LICENSE', 'AstraForge3D-Studio-PC.exe', 'AstraForge3D-TestApp-Dev.apk',
 ]

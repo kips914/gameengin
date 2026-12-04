@@ -8,6 +8,7 @@ namespace astra_sphere_world {
 enum class RayHitKind {Body=0, Static=1};
 struct WorldRayHit {astra_physics::Hit hit{};RayHitKind kind=RayHitKind::Body;int index=-1;};
 struct WorldRayQuery {astra_physics::Ray ray{};int ignoreBody=-1;};
+constexpr int RayBodies=1, RayStatics=2, RayAll=RayBodies|RayStatics;
 constexpr std::size_t MaxWorldRays=64, MaxBatchTriangleWork=2000000, MaxBatchVertexWork=4000000;
 enum class RayBatchStatus {Invalid=-1, Ok=0};
 namespace world_query_detail {
@@ -30,9 +31,9 @@ inline bool validQuery(const WorldRayQuery& query,std::size_t count,astra_physic
 }
 inline astra_physics::Status cast(const Body* bodies,std::size_t count,const Collider* statics,std::size_t staticCount,
                                  const std::array<astra_physics::Quat,128>& rotations,const WorldRayQuery& query,
-                                 astra_physics::Vec3 direction,WorldRayHit& out) {
+                                 astra_physics::Vec3 direction,WorldRayHit& out,int mask=RayAll) {
     bool found=false;WorldRayHit best{};
-    for(std::size_t i=0;i<count;i++) {
+    for(std::size_t i=0;(mask&RayBodies) && i<count;i++) {
         if((int)i==query.ignoreBody)continue;
         astra_physics::Hit candidate{};const auto status=astra_physics::ray_detail::validatedRaycast(asSphere(bodies[i]),query.ray,{},direction,candidate);
         if(status==astra_physics::Status::Invalid)return status;
@@ -40,7 +41,7 @@ inline astra_physics::Status cast(const Body* bodies,std::size_t count,const Col
             best={candidate,RayHitKind::Body,(int)i};found=true;
         }
     }
-    for(std::size_t i=0;i<staticCount;i++) {
+    for(std::size_t i=0;(mask&RayStatics) && i<staticCount;i++) {
         astra_physics::Hit candidate{};const auto status=astra_physics::ray_detail::validatedRaycast(statics[i],query.ray,rotations[i],direction,candidate);
         if(status==astra_physics::Status::Invalid)return status;
         if(status==astra_physics::Status::Hit && (!found||candidate.distance<best.hit.distance)) {
@@ -55,13 +56,21 @@ inline astra_physics::Status cast(const Body* bodies,std::size_t count,const Col
 // index; ignored bodies are still validated. Ties prefer bodies in ascending
 // order, then statics in ascending order. Rays originating inside a solid report
 // its exit. Meshes are two-sided; triangle normals follow original winding.
+// mask selects bodies (1), statics (2), or both (3). The entire world and
+// ignoreBody are validated even when excluded; Invalid/Miss leave out intact.
+inline astra_physics::Status raycastWorldFiltered(const Body* bodies,std::size_t count,
+    const Collider* statics,std::size_t staticCount,const astra_physics::Ray& ray,
+    int ignoreBody,int mask,WorldRayHit& out) {
+    const WorldRayQuery query{ray,ignoreBody};std::size_t vertices=0,triangles=0;
+    std::array<astra_physics::Quat,128> rotations{};astra_physics::Vec3 direction{};
+    if(mask<RayBodies || mask>RayAll || !world_query_detail::validQuery(query,count,direction) ||
+       !world_query_detail::validWorld(bodies,count,statics,staticCount,vertices,triangles,rotations))return astra_physics::Status::Invalid;
+    return world_query_detail::cast(bodies,count,statics,staticCount,rotations,query,direction,out,mask);
+}
 inline astra_physics::Status raycastWorld(const Body* bodies,std::size_t count,
     const Collider* statics,std::size_t staticCount,const astra_physics::Ray& ray,
     int ignoreBody,WorldRayHit& out) {
-    const WorldRayQuery query{ray,ignoreBody};std::size_t vertices=0,triangles=0;
-    std::array<astra_physics::Quat,128> rotations{};astra_physics::Vec3 direction{};
-    if(!world_query_detail::validQuery(query,count,direction) || !world_query_detail::validWorld(bodies,count,statics,staticCount,vertices,triangles,rotations))return astra_physics::Status::Invalid;
-    return world_query_detail::cast(bodies,count,statics,staticCount,rotations,query,direction,out);
+    return raycastWorldFiltered(bodies,count,statics,staticCount,ray,ignoreBody,RayAll,out);
 }
 // Maximum 64 queries. No allocation. On Invalid both output arrays remain
 // unchanged, including when a later query is invalid. On success, results[i]

@@ -558,7 +558,7 @@ public final class AstraEngine {
         for (int i = 0; i < scene.entities.size(); i++) {
             scene.entities.get(i).syncFromPhysics();
         }
-        if(nativeSceneBinding!=null) {nativeSceneBinding.validateScene(scene);nativeSceneBinding.advance(dt);}
+        if(nativeSceneBinding!=null) {nativeSceneBinding.validateScene(scene);nativeSceneBinding.advance(dt,projectSpherePhysics);}
         trafficManager.update(dt, elapsedTimeSec);
         effectsLibrary.update(dt, this);
 

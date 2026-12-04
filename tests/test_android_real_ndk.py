@@ -31,7 +31,7 @@ class RealAndroidNdkTests(unittest.TestCase):
                 '--target','apk','--native-core','--native-script-core','--allow-scripts','--debug-keystore',str(key),'--out',str(out)]
             result=subprocess.run(cmd,cwd=ROOT,env=os.environ.copy(),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=1200)
             self.assertEqual(result.returncode,0,result.stdout[-16000:])
-            self.assertEqual(abi.verify(out,True,True,True),tuple(abi.ABIS))
+            self.assertEqual(abi.verify(out,True,True,True,True),tuple(abi.ABIS))
             with zipfile.ZipFile(out) as apk:
                 self.assertEqual(apk.read('assets/astraproject/scripts.bin')[:4],b'ASF1')
                 self.assertEqual(apk.read('assets/astraproject/animation.bin')[:4],b'AFA1')

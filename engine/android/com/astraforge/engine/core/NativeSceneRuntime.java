@@ -29,6 +29,7 @@ public final class NativeSceneRuntime implements AutoCloseable {
     private static native int addScriptNative(long handle,int node,byte[] source);
     private static native void startNative(long handle);
     private static native void tickNative(long handle,double dt);
+    private static native void tickWithPhysicsNative(long handle,double dt,float[] bodies,int[] types,float[] shapes,int[] bodyNodes,int[] staticNodes);
     private static native float[] matricesNative(long handle);
     private static native int[] scriptResultNative(long handle,int index);
     public NativeSceneRuntime() {handle=createNative();}
@@ -48,6 +49,9 @@ public final class NativeSceneRuntime implements AutoCloseable {
     public int addScript(int node,byte[] utf8Source) {return addScriptNative(checked(),node,utf8Source);}
     public void start() {startNative(checked());}
     public void tick(double seconds) {tickNative(checked(),seconds);}
+    // Export adapter only: the JNI call copies and validates a read-only
+    // primitive-world snapshot before executing any script.
+    void tickWithPhysics(double seconds,float[] bodies,int[] types,float[] shapes,int[] bodyNodes,int[] staticNodes) {tickWithPhysicsNative(checked(),seconds,bodies,types,shapes,bodyNodes,staticNodes);}
     /** Snapshot: column-major 4x4 matrices, in node order. */
     public float[] matrices() {return matricesNative(checked());}
     /** Snapshot: node index, SCRIPT_* status, enabled flag (0/1). */
