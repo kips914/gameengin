@@ -1,5 +1,7 @@
 package com.astraforge.engine.core;
 
+import android.os.Debug;
+
 import com.astraforge.engine.audio.SpatialAudioEngine;
 import com.astraforge.engine.graphics.AstraRenderer;
 import com.astraforge.engine.graphics.EffectsLibrary;
@@ -39,6 +41,7 @@ import java.util.List;
  *  - HyperOpt™ 3.0 Frustum Culling & Phone/Tablet/PC Adaptation
  */
 public final class AstraEngine {
+    public android.content.Context projectAssetContext;
     public static final int PRESET_LOW = 0;
     public static final int PRESET_MEDIUM = 1;
     public static final int PRESET_HIGH = 2;
@@ -62,6 +65,15 @@ public final class AstraEngine {
     public final ModelAssetLoader.AnimationController animController = new ModelAssetLoader.AnimationController();
     public final CustomTechRegistry techRegistry = new CustomTechRegistry();
     public final EngineProfiler profiler = new EngineProfiler();
+    private com.astraforge.engine.tools.GpuQueryTimer gpuTimer;
+    /** A newly created GL context invalidates old query IDs; do not delete them in the new context. */
+    public void onGraphicsContextCreated() {
+        profiler.recordGpu(-1f);
+        gpuTimer=null;
+        try {gpuTimer=new com.astraforge.engine.tools.GpuQueryTimer(new com.astraforge.engine.tools.GlesGpuTimerBackend());}
+        catch (RuntimeException ignored) { /* GPU timing is optional. */ }
+        catch (LinkageError ignored) { /* Driver/API unavailable. */ }
+    }
     public final TouchOrbitController touchController = new TouchOrbitController();
 
     public final LiteRayTech liteRayTech = new LiteRayTech();
@@ -70,6 +82,58 @@ public final class AstraEngine {
     public final HyperOptTech hyperOptTech = new HyperOptTech();
     public final NanoGITech nanoGITech = new NanoGITech();
     public final MicroShadowTech microShadowTech = new MicroShadowTech();
+
+    private ProjectSpherePhysics projectSpherePhysics;
+    /** Current exported-scene physics adapter, or null. Use only on the engine/GL thread;
+     * do not retain it across replacement. It is not the demo PhysicsWorld. */
+    public ProjectSpherePhysics getProjectSpherePhysics() {return projectSpherePhysics;}
+    public void installProjectSpherePhysics(ProjectSpherePhysics value) {
+        if(nativeSceneBinding!=null)nativeSceneBinding.validatePhysics(value);
+        projectSpherePhysics=value;
+    }
+    private ProjectScriptScene projectScriptScene;
+    public void setProjectScriptScene(ProjectScriptScene value) {
+        if(projectScriptScene!=null || value==null)throw new IllegalStateException("Project script scene already configured");
+        projectScriptScene=value;
+    }
+    // These operations must run on the GL thread. On pause the VM is closed;
+    // the next frame after resume starts the project again from its initial state.
+    public void startProjectScriptScene() {
+        if(projectScriptScene!=null && !projectScriptScene.isStarted())projectScriptScene.start(this);
+    }
+    public void stopProjectScriptScene() {
+        if(projectScriptScene!=null)projectScriptScene.close(this);
+    }
+    public int newlyDisabledProjectScripts() {
+        return projectScriptScene==null ? 0 : projectScriptScene.newlyDisabled();
+    }
+    public String lastDisabledProjectScriptMessage() {
+        return projectScriptScene==null ? "" : projectScriptScene.lastDisabledMessage();
+    }
+    private NativeSceneBinding nativeSceneBinding;
+    /** Install and remove on the GL thread; caller must clear before the thread exits. */
+    public void installNativeSceneBinding(NativeSceneBinding binding) {
+        if(binding==null||nativeSceneBinding!=null||projectAnimation!=null)
+            throw new IllegalStateException("Native scene binding conflicts with an existing project runtime");
+        binding.validateScene(scene);binding.validatePhysics(projectSpherePhysics);binding.apply();nativeSceneBinding=binding;
+    }
+    public void clearNativeSceneBinding() {
+        if(nativeSceneBinding!=null){nativeSceneBinding.close();nativeSceneBinding=null;}
+    }
+    private ProjectAnimation projectAnimation;
+    private Entity[] projectAnimationEntities;
+
+    public void installProjectAnimation(ProjectAnimation animation, Entity[] entities) {
+        if(animation!=null && nativeSceneBinding!=null)throw new IllegalStateException("Native scene binding cannot coexist with project animation");
+        projectAnimation=animation;
+        projectAnimationEntities=entities;
+        applyProjectAnimation();
+    }
+
+    private void applyProjectAnimation() {
+        for (int i=0;i<projectAnimationEntities.length;i++)
+            projectAnimationEntities[i].setStaticProjectMatrix(projectAnimation.world[i]);
+    }
 
     public Entity heroEntity;
     public Entity floorEntity;
@@ -81,6 +145,7 @@ public final class AstraEngine {
     public String loadedModelLabel = "Примитив";
     public float elapsedTimeSec = 0f;
     private long lastFrameNano = 0L;
+    private long lastMemorySampleNano = 0L;
     private int spawnCounter = 0;
     private final Ray tmpRay = new Ray();
 
@@ -441,12 +506,25 @@ public final class AstraEngine {
         return null;
     }
 
+    private void disableGpuTimer() {
+        if(gpuTimer!=null) {
+            try {gpuTimer.close();} catch (RuntimeException ignored) {} catch (LinkageError ignored) {}
+            gpuTimer=null;
+        }
+        profiler.recordGpu(-1f);
+    }
+
     public void stepAndRender() {
+        long cpuStart = Debug.threadCpuTimeNanos();
         long now = System.nanoTime();
-        float dt = (lastFrameNano == 0L) ? (1.0f / 60.0f) : ((now - lastFrameNano) / 1000000000.0f);
+        float frameInterval = (lastFrameNano == 0L) ? 0f : ((now - lastFrameNano) / 1000000000.0f);
         lastFrameNano = now;
-        if (dt <= 0f || dt > 0.25f) dt = 1.0f / 60.0f;
+        float dt = (frameInterval <= 0f || frameInterval > 0.25f) ? (1.0f / 60.0f) : frameInterval;
         elapsedTimeSec += dt;
+        if (projectAnimation != null) {
+            projectAnimation.update(dt);
+            applyProjectAnimation();
+        }
 
         if (scene.animateSatellites && worldMap.currentMap == WorldMapManager.MAP_STUDIO) {
             for (int i = 0; i < satellites.size(); i++) {
@@ -473,10 +551,14 @@ public final class AstraEngine {
             touchController.updateInertia(heroEntity, dt);
         }
 
+        long projectPhysicsStart=System.nanoTime();
+        if(projectSpherePhysics!=null)projectSpherePhysics.advance(dt);
+        float projectPhysicsMs=(System.nanoTime()-projectPhysicsStart)/1000000.0f;
         physics.step(dt, elapsedTimeSec);
         for (int i = 0; i < scene.entities.size(); i++) {
             scene.entities.get(i).syncFromPhysics();
         }
+        if(nativeSceneBinding!=null) {nativeSceneBinding.validateScene(scene);nativeSceneBinding.advance(dt);}
         trafficManager.update(dt, elapsedTimeSec);
         effectsLibrary.update(dt, this);
 
@@ -492,11 +574,33 @@ public final class AstraEngine {
             + chronoFrameTech.getLastCpuTimeMs()
             + trafficManager.lastUpdateCpuMs;
 
-        renderer.render(this);
+        boolean gpuStarted=false;
+        if(gpuTimer!=null) {
+            try {profiler.recordGpu(gpuTimer.poll());gpuStarted=gpuTimer.begin();}
+            catch (RuntimeException ignored) {disableGpuTimer();}
+            catch (LinkageError ignored) {disableGpuTimer();}
+        }
+        try {renderer.render(this);} finally {
+            if(gpuStarted && gpuTimer!=null) {
+                try {gpuTimer.end();}
+                catch (RuntimeException ignored) {disableGpuTimer();}
+                catch (LinkageError ignored) {disableGpuTimer();}
+            }
+        }
 
-        float effScale = hyperOptTech.getEffectiveRenderScale(this);
-        int rw = Math.round(renderer.surfaceWidth * effScale);
-        int rh = Math.round(renderer.surfaceHeight * effScale);
-        profiler.recordFrame(dt, physics.lastStepTimeMs, techCpu, renderer.lastDrawCalls, renderer.lastTriangles, rw, rh);
+        long cpuEnd = Debug.threadCpuTimeNanos();
+        profiler.recordWork(cpuStart >= 0 && cpuEnd >= cpuStart ? (cpuEnd - cpuStart) / 1000000.0f : -1f,
+                            (System.nanoTime() - now) / 1000000.0f);
+        if (lastMemorySampleNano == 0L || now - lastMemorySampleNano >= 500000000L) {
+            Runtime runtime = Runtime.getRuntime();
+            long pss=-1;
+            try {
+                Debug.MemoryInfo memoryInfo=new Debug.MemoryInfo();Debug.getMemoryInfo(memoryInfo);
+                int kb=memoryInfo.getTotalPss();if(kb>0)pss=(long)kb*1024L;
+            } catch (RuntimeException ignored) { /* PSS not available on this device. */ }
+            profiler.recordMemory(runtime.totalMemory() - runtime.freeMemory(), Debug.getNativeHeapAllocatedSize(),pss);
+            lastMemorySampleNano = now;
+        }
+        profiler.recordFrame(frameInterval, physics.lastStepTimeMs+projectPhysicsMs, techCpu, renderer.lastDrawCalls, renderer.lastTriangles, renderer.lastRenderWidth, renderer.lastRenderHeight);
     }
 }

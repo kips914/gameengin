@@ -1,0 +1,174 @@
+{
+  "format": "AstraForgeScene",
+  "version": 6,
+  "name": "Scripted hierarchy and independent sphere physics",
+  "environment": {
+    "map": 0,
+    "sunAzimuth": 42,
+    "sunElevation": 52
+  },
+  "assets": [],
+  "objects": [
+    {
+      "id": "moving",
+      "name": "Scripted parent",
+      "shape": 0,
+      "material": 1,
+      "position": [
+        4,
+        1,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": true,
+      "parentId": null,
+      "components": [
+        {
+          "type": "Script",
+          "source": "// Trusted code only; not a security sandbox.\nlet time = 0;\nfunction update(dt, self) {\n  time += dt;\n  self.y = 1 + Math.sin(time) * 0.5;\n  self.rotation.z = Math.sin(time) * 30;\n  self.scale.x = 1 + Math.sin(time) * 0.2;\n}\n"
+        }
+      ]
+    },
+    {
+      "id": "child",
+      "name": "Animated child",
+      "shape": 1,
+      "material": 4,
+      "position": [
+        2,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "visible": true,
+      "parentId": "moving",
+      "components": [
+        {
+          "type": "TransformAnimation",
+          "duration": 2,
+          "loop": true,
+          "keys": [
+            {
+              "time": 0,
+              "position": [
+                0,
+                0,
+                0
+              ],
+              "rotation": [
+                0,
+                0,
+                0
+              ],
+              "scale": [
+                1,
+                1,
+                1
+              ]
+            },
+            {
+              "time": 2,
+              "position": [
+                0,
+                0,
+                0
+              ],
+              "rotation": [
+                0,
+                360,
+                0
+              ],
+              "scale": [
+                1,
+                1,
+                1
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ball",
+      "name": "Сфера",
+      "shape": 1,
+      "material": 4,
+      "position": [
+        0,
+        3,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": true,
+      "parentId": null,
+      "components": [
+        {
+          "type": "RigidBody",
+          "mode": "dynamic",
+          "mass": 1,
+          "restitution": 0.3,
+          "friction": 0.5
+        }
+      ]
+    },
+    {
+      "id": "platform",
+      "name": "Платформа",
+      "shape": 0,
+      "material": 6,
+      "position": [
+        0,
+        -0.5,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        5
+      ],
+      "scale": [
+        2,
+        2,
+        2
+      ],
+      "visible": true,
+      "parentId": null,
+      "components": [
+        {
+          "type": "RigidBody",
+          "mode": "static",
+          "mass": 1,
+          "restitution": 0.2,
+          "friction": 0.5
+        }
+      ]
+    }
+  ]
+}

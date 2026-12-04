@@ -33,12 +33,24 @@ if [ -n "${ASTRA_PROJECT_HEADER:-}" ]; then
   PROJECT_ARGS=(-DASTRA_PROJECT_BUILD -include "$ASTRA_PROJECT_HEADER")
 fi
 
+SCRIPT_OBJECTS=()
+if [ "${ASTRA_PROJECT_SCRIPTS:-0}" = "1" ]; then
+  if [ -z "${ASTRA_PROJECT_HEADER:-}" ]; then echo "Script core requires a generated project header." >&2; exit 1; fi
+  PROJECT_ARGS+=(-DASTRA_PROJECT_SCRIPT_RUNTIME)
+  Q="$ROOT_DIR/engine/third_party/quickjs"
+  for src in quickjs dtoa cutils libregexp libunicode; do
+    obj="$WORK_DIR/$src.o"
+    "${ZIG_CMD[@]}" cc -target x86_64-windows-gnu -std=gnu11 -O2 -D_GNU_SOURCE -DASTRA_QUICKJS_NO_ATOMICS '-DCONFIG_VERSION="2026-06-04"' -I"$Q" -c "$Q/$src.c" -o "$obj"
+    SCRIPT_OBJECTS+=("$obj")
+  done
+fi
+
 echo "[3/4] Cross-compiling standalone 64-bit Windows OpenGL 3.3 Studio (AstraForge3D-Studio-PC.exe)..."
 OUT_EXE="$ROOT_DIR/AstraForge3D-Studio-PC.exe"
 "${ZIG_CMD[@]}" c++ "${PROJECT_ARGS[@]}" -target x86_64-windows-gnu -std=c++17 -O3 -s -fno-exceptions -fno-rtti \
-  "$ROOT_DIR/pc-benchmark/AstraForgePCStudio.cpp" "$WORK_RES" \
+  "$ROOT_DIR/pc-benchmark/AstraForgePCStudio.cpp" "$WORK_RES" "${SCRIPT_OBJECTS[@]}" \
   -o "$OUT_EXE" \
-  -Wl,--subsystem,windows -lopengl32 -lgdi32 -luser32 -lwinmm -lcomdlg32
+  -Wl,--subsystem,windows -lm -lopengl32 -lgdi32 -luser32 -lwinmm -lcomdlg32 -lole32 -lwindowscodecs
 rm -f "$ROOT_DIR/AstraForgePCStudio.lib" "$ROOT_DIR/AstraForge3D-Studio-PC.lib" "$WORK_RES"
 
 echo "[4/4] Verifying PE32+ x86_64 header, discrete GPU exports & zero non-OS DLL dependencies..."

@@ -1,3 +1,4 @@
+import { ProjectTextureCache } from './projectTextureCache.js';
 import { FrameInterpolation, FRAME_INTERPOLATION_VERT, FRAME_INTERPOLATION_FRAG } from './frameInterpolation.js';
 import { ProjectMeshCache } from './projectMeshCache.js';
 import { sortGlassBackToFront } from './renderQueue.js';
@@ -201,6 +202,7 @@ export class WebGL2Renderer {
     this.dummyWhiteTex = this._createDummyWhiteTex(gl);
     this.customHeroMesh = null;
     this.projectMeshes = new ProjectMeshCache(data => new GLMesh(gl, data), mesh => mesh.destroy(gl));
+    this.projectTextures = new ProjectTextureCache(gl,{onChange:()=>{this.hasHistory=false;},onError:id=>{if(this.onProjectTextureError)this.onProjectTextureError(id);}});
     this._glassQueue = [];
 
     this.wireframeOverlay = false;
@@ -471,6 +473,7 @@ export class WebGL2Renderer {
     gl.bindTexture(gl.TEXTURE_2D, texActive ? engine.textureManager.activeTexture : this.dummyWhiteTex);
     this.pbrShader.setInt(gl, 'u_AlbedoMap', 1);
     this.pbrShader.setInt(gl, 'u_UseAlbedoMap', 0);
+    this.pbrShader.setInt(gl, 'u_ProjectGltfMaterial', 0);
     this.pbrShader.setFloat(gl, 'u_TexDetailScale', texActive ? engine.textureManager.detailScale : 1.0);
     this.pbrShader.setFloat(gl, 'u_TexEmissiveBoost', texActive ? engine.textureManager.getActiveEmissiveBoost() : 0.0);
 
@@ -514,9 +517,13 @@ export class WebGL2Renderer {
       } else {
         this.pbrShader.setFloat(gl, 'u_AnimWaveAmp', 0.0);
       }
-      this.pbrShader.setInt(gl, 'u_UseAlbedoMap', (isHero && texActive) ? 1 : 0);
-
-      if (e.meshType === CUSTOM_MODEL_MESH_TYPE) gl.disable(gl.CULL_FACE);
+      const projectTexture=e.projectGltfMaterial ? this.projectTextures.get(e.projectAssetId) : null;
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D,projectTexture || ((isHero && texActive) ? engine.textureManager.activeTexture : this.dummyWhiteTex));
+      this.pbrShader.setInt(gl, 'u_UseAlbedoMap', projectTexture ? 2 : ((isHero && texActive) ? 1 : 0));
+      this.pbrShader.setInt(gl, 'u_ProjectGltfMaterial', e.projectGltfMaterial ? 1 : 0);
+      const doubleSided=e.meshType===CUSTOM_MODEL_MESH_TYPE && (!e.projectGltfMaterial || e.projectDoubleSided);
+      if (doubleSided) gl.disable(gl.CULL_FACE);
 
       Mat4.multiply(engine.camera.vp, e.modelMatrix, this.mvp);
       const lod = e.isSatellite ? Math.min(2, baseLod + 1) : baseLod;
@@ -531,9 +538,10 @@ export class WebGL2Renderer {
       this.lastDrawCalls++;
       this.lastTriangles += mesh.triangleCount;
 
-      if (e.meshType === CUSTOM_MODEL_MESH_TYPE) gl.enable(gl.CULL_FACE);
+      if (doubleSided) gl.enable(gl.CULL_FACE);
     }
 
+    this.pbrShader.setInt(gl, 'u_ProjectGltfMaterial', 0);
     this.pbrShader.setFloat(gl, 'u_AnimWaveAmp', 0.0);
     this.pbrShader.setInt(gl, 'u_UseAlbedoMap', 0);
 
@@ -746,6 +754,8 @@ export class WebGL2Renderer {
         } else {
           this.pbrShader.setFloat(gl, 'u_AnimWaveAmp', 0.0);
         }
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D,(isHero && texActive) ? engine.textureManager.activeTexture : this.dummyWhiteTex);
         this.pbrShader.setInt(gl, 'u_UseAlbedoMap', (isHero && texActive) ? 1 : 0);
 
         if (e.meshType === CUSTOM_MODEL_MESH_TYPE) gl.disable(gl.CULL_FACE);

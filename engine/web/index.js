@@ -1,3 +1,4 @@
+export { parseGltf } from './models/gltfLoader.js';
 /**
  * AstraForge 3D Unified Engine — Dual-Core Main Engine Entry Point (v2.1.0 ⇄ v3.0.0)
  *  - Switchable Engine Version: v2.1.0 (Classic Core) and v3.0.0 (Next-Gen Unified Core)
@@ -22,7 +23,8 @@ import {
 import { WebGL2Renderer, CUSTOM_MODEL_MESH_TYPE } from './renderer/webgl2Renderer.js';
 import { MESH_TYPES } from './renderer/meshFactory.js';
 import { MATERIAL_PRESETS, PATTERNS, cloneMaterial } from './renderer/materials.js';
-import { EngineProfiler, serializeSceneToJson } from './tools/engineTools.js';
+import { EngineProfiler, readJsHeapBytes, serializeSceneToJson } from './tools/engineTools.js';
+import { GpuTimer } from './tools/gpuTimer.js';
 import { WorldMapManager, BackgroundTrafficManager, MAP_TYPES, MAP_NAMES, TRAFFIC_LOAD_NAMES } from './world/worldMapManager.js';
 import { HighResTextureManager, TEXTURE_RES_TIERS, TEXTURE_PRESETS, TEXTURE_LIBRARY } from './assets/textureManager.js';
 import { EffectsLibraryManager, EXPLOSION_PRESETS, AMBIENT_VFX_PRESETS } from './library/effectsLibrary.js';
@@ -123,6 +125,8 @@ export class AstraForgeEngine {
     this.audio = new SpatialAudioEngine();
     this.animController = new AnimationController();
     this.profiler = new EngineProfiler();
+    this.gpuTimer = new GpuTimer(gl);
+    this._lastProfilerFrameStart = null;
     this.techRegistry = new CustomTechRegistry();
 
     this.liteRay = new LiteRayTech();
@@ -574,6 +578,9 @@ export class AstraForgeEngine {
   }
 
   step(dt, presentAlpha=1) {
+    const frameStart=performance.now();
+    const frameInterval=this._lastProfilerFrameStart === null ? 0 : (frameStart-this._lastProfilerFrameStart)/1000;
+    this._lastProfilerFrameStart=frameStart;
     this.elapsedSec += dt;
     this._updateDesktopWasdCamera(dt);
 
@@ -674,9 +681,15 @@ export class AstraForgeEngine {
       this.chronoFrame.lastCpuMs +
       this.trafficManager.lastCpuMs;
 
-    const generated = this.renderer.render(this, sw, sh, presentAlpha);
+    const gpuMs=this.gpuTimer.poll();
+    this.gpuTimer.begin();
+    let generated;
+    try { generated=this.renderer.render(this, sw, sh, presentAlpha); }
+    finally { this.gpuTimer.end(); }
+    const mainThreadWallMs=performance.now()-frameStart;
+    this.profiler.recordWork(mainThreadWallMs,gpuMs,readJsHeapBytes(performance));
     this.profiler.record(
-      dt,
+      frameInterval,
       this.physics.lastStepMs,
       techMs,
       this.renderer.lastDrawCalls,

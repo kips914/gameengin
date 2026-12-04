@@ -1,71 +1,83 @@
 #!/usr/bin/env python3
-"""
-Packages AstraForge 3D Mobile Engine SDK + Tools + Studio + Examples + ИНСТРУКЦИЯ.md
-into a clean, verified archive: AstraForge3D-Engine.zip
-"""
+"""Build and verify the source/documentation/demo bundle, without keys or caches."""
 import os
+import tempfile
 import zipfile
 
 INCLUDE_PATHS = [
-    "ИНСТРУКЦИЯ.md",
-    "README.md",
-    "RELEASE_NOTES_v3.5.0.md",
-    "AstraForge3D-Studio-PC.exe",
-    "AstraForge3D-PC-Benchmark.exe",
-    "AstraForge3D-TestApp-Dev.apk",
-    "AstraForge3D-TestApp.apk",
-    "pc-benchmark",
-    "engine",
-    "studio",
-    "visual-editor",
-    "tests",
-    "tools/package_engine_zip.py",
-    "tools/build_scene.py",
-    "tools/editor_server.py",
-    "examples",
-    "tools/build_apk.sh",
-    "tools/build_pc_exe.sh",
-    "tools/generate_icons.py",
-    "tools/server.py",
-    "android-test-app",
+    "ИНСТРУКЦИЯ.md", "README.md", "RELEASE_NOTES_v3.5.0.md", "RELEASE_NOTES_v3.5.9.md", "docs",
+    "AstraForge3D-Studio-PC.exe", "AstraForge3D-PC-Benchmark.exe",
+    "AstraForge3D-TestApp-Dev.apk", "AstraForge3D-TestApp.apk",
+    "pc-benchmark", "engine", "studio", "visual-editor", "tests", "tools", "examples", "android-test-app",
 ]
+REQUIRED_ENTRIES = [
+    'ИНСТРУКЦИЯ.md', 'README.md', 'RELEASE_NOTES_v3.5.9.md', 'docs/native-validation.md',
+    'tools/build_scene.py', 'tools/prepare_project_meshes.mjs', 'engine/native/sphere_world_query.hpp',
+    'engine/third_party/quickjs/LICENSE', 'AstraForge3D-Studio-PC.exe', 'AstraForge3D-TestApp-Dev.apk',
+]
+SKIP_DIRS = frozenset(('__pycache__', 'bin', 'obj', 'node_modules', '.git', '.cache'))
+SKIP_SUFFIXES = ('.pyc', '.DS_Store', '.class', '.keystore', '.jks', '.idsig')
+
+
+def package(root: str, out_zip: str) -> int:
+    """Validate and atomically replace out_zip; failure leaves the old ZIP intact."""
+    root = os.path.abspath(root)
+    missing = [rel for rel in INCLUDE_PATHS if not os.path.exists(os.path.join(root, rel))]
+    if missing:
+        raise FileNotFoundError('Missing package inputs: ' + ', '.join(missing))
+    fd, temp = tempfile.mkstemp(prefix='.astraforge-package-', suffix='.zip', dir=os.path.dirname(os.path.abspath(out_zip)))
+    os.close(fd)
+    count = 0
+    try:
+        with zipfile.ZipFile(temp, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+            for rel in INCLUDE_PATHS:
+                full = os.path.join(root, rel)
+                if os.path.islink(full):
+                    raise ValueError('Package input must not be a symlink: ' + rel)
+                if os.path.isfile(full):
+                    zf.write(full, 'AstraForge3D-Engine/' + rel)
+                    count += 1
+                elif os.path.isdir(full):
+                    for dirpath, dirnames, filenames in os.walk(full):
+                        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not os.path.islink(os.path.join(dirpath, d)))
+                        for fn in sorted(filenames):
+                            if fn.endswith(SKIP_SUFFIXES) or fn.startswith('.env'):
+                                continue
+                            fp = os.path.join(dirpath, fn)
+                            if os.path.islink(fp):
+                                raise ValueError('Package must not include a symlink: ' + fp)
+                            rel_path = os.path.relpath(fp, root).replace(os.sep, '/')
+                            zf.write(fp, 'AstraForge3D-Engine/' + rel_path)
+                            count += 1
+                else:
+                    raise ValueError('Package input is not a file or directory: ' + rel)
+        with zipfile.ZipFile(temp, 'r') as zf:
+            bad = zf.testzip()
+            if bad is not None:
+                raise RuntimeError('Corrupt archive entry: ' + bad)
+            names = zf.namelist()
+            if len(names) != len(set(names)):
+                raise RuntimeError('Duplicate entries in archive')
+            for rel in REQUIRED_ENTRIES:
+                name = 'AstraForge3D-Engine/' + rel
+                if name not in names:
+                    raise RuntimeError('Missing archive entry: ' + name)
+                with open(os.path.join(root, rel), 'rb') as source:
+                    if zf.read(name) != source.read():
+                        raise RuntimeError('Stale archive entry: ' + name)
+        os.replace(temp, out_zip)
+        return count
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
 
 
 def main() -> None:
-    root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-    out_zip = os.path.join(root, "AstraForge3D-Engine.zip")
-
-    file_count = 0
-    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-        for rel in INCLUDE_PATHS:
-            full = os.path.join(root, rel)
-            if os.path.isfile(full):
-                arcname = os.path.join("AstraForge3D-Engine", rel)
-                zf.write(full, arcname)
-                file_count += 1
-            elif os.path.isdir(full):
-                for dirpath, dirnames, filenames in os.walk(full):
-                    dirnames[:] = [d for d in dirnames if d not in ("__pycache__", "bin", "obj")]
-                    for fn in sorted(filenames):
-                        if fn.endswith((".pyc", ".DS_Store", ".class")):
-                            continue
-                        fp = os.path.join(dirpath, fn)
-                        sub_rel = os.path.relpath(fp, root)
-                        arcname = os.path.join("AstraForge3D-Engine", sub_rel)
-                        zf.write(fp, arcname)
-                        file_count += 1
-
-    # Verify archive integrity
-    with zipfile.ZipFile(out_zip, "r") as zf:
-        bad = zf.testzip()
-        if bad is not None:
-            raise RuntimeError(f"Corrupt entry in zip: {bad}")
-        names = zf.namelist()
-        assert "AstraForge3D-Engine/ИНСТРУКЦИЯ.md" in names, "Missing ИНСТРУКЦИЯ.md in zip!"
-
-    size_kb = os.path.getsize(out_zip) / 1024.0
-    print(f"Packaged {out_zip}: {file_count} files, {size_kb:.1f} KB — integrity OK!")
+    root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+    out_zip = os.path.join(root, 'AstraForge3D-Engine.zip')
+    count = package(root, out_zip)
+    print(f'Packaged {out_zip}: {count} files, {os.path.getsize(out_zip) / 1024:.1f} KB — integrity OK!')
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()

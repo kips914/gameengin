@@ -11,6 +11,7 @@
 #include <windowsx.h>
 #include <mmsystem.h>
 #include <intrin.h>
+#include <psapi.h>
 
 #include <cmath>
 #include <cstdint>
@@ -23,6 +24,10 @@
 #include <string>
 
 #include "gl_loader.hpp"
+#include "opengl_gpu_timer.hpp"
+#include "frame_statistics.hpp"
+#include "profiler_report.hpp"
+#include "glass_sort.hpp"
 #include "bench_shaders.hpp"
 
 // Force NVIDIA Optimus & AMD SmartShift laptops to select the discrete high-performance GPU!
@@ -34,6 +39,41 @@ extern "C" {
 static constexpr float PI_F = 3.14159265358979323846f;
 
 #include "meshes_and_audio.hpp"
+#ifdef ASTRA_PROJECT_BUILD
+#include "project_texture_wic.hpp"
+#include "../engine/native/project_sphere_physics.hpp"
+static GLuint projectTextures[ASTRA_PROJECT_MESH_COUNT > 0 ? ASTRA_PROJECT_MESH_COUNT : 1]{};
+static float projectWorld[ASTRA_PROJECT_COUNT > 0 ? ASTRA_PROJECT_COUNT : 1][16];
+static double projectTime = 0.0;
+static AstraProjectSpherePhysics projectPhysics;
+#ifdef ASTRA_PROJECT_SCRIPT_RUNTIME
+static AstraProjectScriptScene projectScriptScene;
+static uint32_t reportedScriptFailures=0;
+static const wchar_t* projectScriptStatus(astra_script::Status status) {
+    switch(status) {
+        case astra_script::Status::Interrupted:return L"execution limit";
+        case astra_script::Status::ScriptError:return L"script error";
+        case astra_script::Status::InvalidInput:return L"invalid input";
+        case astra_script::Status::NotReady:return L"not ready";
+        default:return L"unknown error";
+    }
+}
+#endif
+static MeshGL projectMeshes[ASTRA_PROJECT_MESH_COUNT > 0 ? ASTRA_PROJECT_MESH_COUNT : 1];
+static MeshGL projectPrimitives[6];
+#endif
+
+
+// Current render-thread CPU time (kernel + user), not GPU or total process time.
+static bool readRenderThreadCpuMs(double& result) {
+    FILETIME created{},exited{},kernel{},user{};
+    if (!GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user)) return false;
+    ULARGE_INTEGER k{},u{};
+    k.LowPart=kernel.dwLowDateTime; k.HighPart=kernel.dwHighDateTime;
+    u.LowPart=user.dwLowDateTime; u.HighPart=user.dwHighDateTime;
+    result=(double)(k.QuadPart+u.QuadPart)/10000.0;
+    return true;
+}
 
 static inline float halton(int index, int base) {
     float f = 1.0f, r = 0.0f;
@@ -616,11 +656,20 @@ struct BenchmarkApp {
 
     // Telemetry & 6-Stage Benchmark
     float simTime = 0.0f;
-    double liveFps = 0.0;
+    double liveFps = -1.0;
     double liveLow1Fps = 0.0;
     double liveMs = 0.0;
+    OpenGLGpuQueryBackend gpuQueryBackend;
+    AsyncGpuTimer<OpenGLGpuQueryBackend> gpuTimer;
+    double gpuRenderMs = -1.0;
+    double renderThreadCpuMs = -1.0;
+    double frameWorkWallMs = -1.0;
+    double processWorkingSetMiB = -1.0;
+    double projectPhysicsWallMs = -1.0;
+    double demoPhysicsWallMs = -1.0;
     int lastDrawCalls = 0;
     int lastTriangles = 0;
+    bool hasRenderedProfile = false;
     float hudRefreshAccum = 1.0f;
     std::wstring statusToast;
     float toastTimer = 0.0f;
@@ -843,21 +892,10 @@ struct BenchmarkApp {
     void finalizeStageMetrics(int idx) {
         StageResult& r = results[idx];
         r.frames = (int)stageFrameTimes.size();
-        if (r.frames <= 0) return;
-        double sum = 0.0;
-        for (double dt : stageFrameTimes) sum += dt;
-        r.avgMs = (sum / r.frames) * 1000.0;
-        r.avgFps = (double)r.frames / std::max(1e-6, sum);
-
-        std::vector<double> sorted = stageFrameTimes;
-        std::sort(sorted.begin(), sorted.end(), std::greater<double>()); // slowest frames first
-        int n1 = std::max(1, r.frames / 100);
-        int n01 = std::max(1, r.frames / 1000);
-        double sum1 = 0.0, sum01 = 0.0;
-        for (int i = 0; i < n1; ++i) sum1 += sorted[i];
-        for (int i = 0; i < n01; ++i) sum01 += sorted[i];
-        r.low1Fps = (double)n1 / std::max(1e-6, sum1);
-        r.low01Fps = (double)n01 / std::max(1e-6, sum01);
+        const FrameStatistics stats=measureFrameStatistics(stageFrameTimes);
+        if (!stats.available) return;
+        r.avgMs=stats.frameMs;r.avgFps=stats.fps;
+        r.low1Fps=stats.low1Fps;r.low01Fps=stats.low01Fps;
         r.completed = true;
     }
 
@@ -885,9 +923,22 @@ struct BenchmarkApp {
         return L"C  ENTRY / Офисный GPU (Реком. DLSS 1.5)";
     }
 
+    bool saveProfilerJson() const {
+        ProfilerReport report;
+        if(liveFps>=0) {report.fps=liveFps;report.frameMs=liveMs;}
+        report.renderThreadCpuMs=renderThreadCpuMs;report.frameWorkWallMs=frameWorkWallMs;report.gpuRenderMs=gpuRenderMs;
+        report.physicsWallMs=demoPhysicsWallMs;report.projectPhysicsWallMs=projectPhysicsWallMs;
+        if(processWorkingSetMiB>=0)report.processWorkingSetBytes=processWorkingSetMiB*1048576.0;
+        if(hasRenderedProfile){report.drawCalls=lastDrawCalls;report.triangles=lastTriangles;report.renderWidth=fbo.w;report.renderHeight=fbo.h;}
+        const std::string json=profilerReportJson(report);
+        FILE* f=std::fopen("AstraForge3D-Profiler.json","wb");if(!f)return false;
+        const bool wrote=std::fwrite(json.data(),1,json.size(),f)==json.size();
+        return std::fclose(f)==0 && wrote;
+    }
+
     void saveReportToFile() {
         FILE* f = std::fopen("AstraForge3D-Benchmark-Report.txt", "wb");
-        if (!f) return;
+        if (!f) {statusToast=L"Не удалось сохранить отчёт";toastTimer=4.0f;return;}
         std::fprintf(f, "========================================================================\r\n");
         std::fprintf(f, "  ASTRAFORGE 3D ENGINE v3.3.0 — ОТЧЁТ ТЕСТА ПРОИЗВОДИТЕЛЬНОСТИ ПК\r\n");
         std::fprintf(f, "========================================================================\r\n");
@@ -913,16 +964,30 @@ struct BenchmarkApp {
                 std::fprintf(f, "Прирост Astra DLSS 2.0 Quality vs Native 100%% : %+.1f%%\r\n", boost20);
                 std::fprintf(f, "Прирост Astra DLSS 1.5 Quality vs Native 100%% : %+.1f%%\r\n", boost15);
             }
-        } else {
+        } else if (liveFps >= 0) {
             std::fprintf(f, "Текущий FPS     : %.1f FPS (1%% Low: %.1f FPS, %.2f ms)\r\n", liveFps, liveLow1Fps, liveMs);
-        }
+        } else std::fprintf(f, "Текущий FPS     : unavailable\r\n");
+        if (gpuRenderMs >= 0) std::fprintf(f, "GPU render time : %.3f ms (asynchronous query)\r\n", gpuRenderMs);
+        else std::fprintf(f, "GPU render time : unavailable\r\n");
+        if (renderThreadCpuMs >= 0) std::fprintf(f, "Render thread CPU: %.3f ms\r\n", renderThreadCpuMs);
+        else std::fprintf(f, "Render thread CPU: unavailable\r\n");
+        if (frameWorkWallMs >= 0) std::fprintf(f, "Frame work wall : %.3f ms (includes waits)\r\n", frameWorkWallMs);
+        else std::fprintf(f, "Frame work wall : unavailable\r\n");
+        if (processWorkingSetMiB >= 0) std::fprintf(f, "Working set     : %.1f MiB\r\n", processWorkingSetMiB);
+        else std::fprintf(f, "Working set     : unavailable\r\n");
+        if (demoPhysicsWallMs >= 0) std::fprintf(f, "Demo body physics wall: %.3f ms\r\n", demoPhysicsWallMs);
+        else std::fprintf(f, "Demo body physics wall: unavailable\r\n");
+        if (projectPhysicsWallMs >= 0) std::fprintf(f, "Project sphere physics wall: %.3f ms\r\n", projectPhysicsWallMs);
+        else std::fprintf(f, "Project physics timing: unavailable\r\n");
         std::fprintf(f, "========================================================================\r\n");
-        std::fclose(f);
-        statusToast = L"Отчёт сохранён: AstraForge3D-Benchmark-Report.txt";
+        const bool txtWrote=std::ferror(f)==0;
+        const bool txtOk=std::fclose(f)==0 && txtWrote;
+        const bool jsonOk=saveProfilerJson();
+        statusToast = txtOk && jsonOk ? L"Сохранены TXT и JSON профайлера" : L"Ошибка записи одного из отчётов";
         toastTimer = 4.0f;
     }
 
-    void stepSimulation(float dt) {
+    void stepSimulation(float dt, double frameInterval) {
         float cdt = std::min(0.05f, dt) * (slow && !benchRunning ? 0.2f : 1.0f);
         simTime += cdt;
         if (fly && GetForegroundWindow() == hwnd && !benchRunning) {
@@ -953,9 +1018,9 @@ struct BenchmarkApp {
         if (benchRunning) {
             camYaw += cdt * 0.42f;
             camPitch = 0.30f + 0.08f * std::sin(simTime * 0.55f);
-            stageElapsed += dt;
-            if (stageElapsed > STAGE_WARMUP_SEC) {
-                stageFrameTimes.push_back((double)dt);
+            if(frameInterval>0) {
+                stageElapsed += frameInterval;
+                if(stageElapsed > STAGE_WARMUP_SEC)stageFrameTimes.push_back(frameInterval);
             }
             if (stageElapsed >= (STAGE_WARMUP_SEC + STAGE_MEASURE_SEC)) {
                 finalizeStageMetrics(benchStage);
@@ -980,6 +1045,10 @@ struct BenchmarkApp {
             if (cars[i].posAlong < -35.0f) cars[i].posAlong = 35.0f;
         }
 
+        // Measure only the demo body integration and collision loops; traffic,
+        // explosions, particles and project physics are reported separately.
+        LARGE_INTEGER physStart{},physEnd{},physFreq{};
+        bool physClock=QueryPerformanceFrequency(&physFreq) && physFreq.QuadPart>0 && QueryPerformanceCounter(&physStart);
         // Step FluxPhys™ dynamic rigid bodies (Gravity + Aerodynamics + Magnus + Buoyancy + Floor Bounce)
         const float waterY = -0.55f;
         for (int i = 0; i < activeBodyCount && i < (int)bodies.size(); ++i) {
@@ -1020,6 +1089,8 @@ struct BenchmarkApp {
                 float v=dot3(b.vel-a.vel,n); if(v<0) { float impulse=-v*0.65f; a.vel=a.vel-n*impulse; b.vel=b.vel+n*impulse; }
             }
         }
+        demoPhysicsWallMs=physClock && QueryPerformanceCounter(&physEnd) && physEnd.QuadPart>=physStart.QuadPart
+            ? 1000.0*(physEnd.QuadPart-physStart.QuadPart)/(double)physFreq.QuadPart : -1.0;
         // Auto-detonations during explosion stress mode
         if (autoExplosions) {
             autoExplodeTimer += cdt;
@@ -1047,6 +1118,8 @@ struct BenchmarkApp {
 
     void renderFrame() {
         if (winW < 64 || winH < 64) return;
+        gpuRenderMs = gpuTimer.poll();
+        gpuTimer.begin();
         lastDrawCalls = 0;
         lastTriangles = 0;
 
@@ -1158,6 +1231,7 @@ struct BenchmarkApp {
         glfn::ActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, carbonTex4K);
         pbrProg.setInt("u_AlbedoMap", 0);
+        pbrProg.setInt("u_ProjectGltfMaterial", 0);
         pbrProg.setFloat("u_TexDetailScale", 4.0f);
 
         bool heroIsGlass = (heroMaterial == 1 || heroMaterial == 2);
@@ -1203,27 +1277,58 @@ struct BenchmarkApp {
         };
 
 #ifdef ASTRA_PROJECT_BUILD
+        std::vector<AstraGlassItem> projectGlass;
+        for(int i=0;i<ASTRA_PROJECT_COUNT;++i) {
+            const AstraProjectObject& o=ASTRA_PROJECT_OBJECTS[i];
+            const AstraProjectMesh* pm=o.asset>=0 ? &ASTRA_PROJECT_MESHES[o.asset] : nullptr;
+            if(!o.visible || (pm && pm->hasMaterial) || ASTRA_PROJECT_PRESETS[o.material].transmission<=0.05f)continue;
+            const float* m=(ASTRA_PROJECT_ANIM || ASTRA_PHYSICS_COUNT || ASTRA_PROJECT_SCRIPT_COUNT) ? projectWorld[i] : o.model;
+            const double x=(double)m[12]-camPos.x,y=(double)m[13]-camPos.y,z=(double)m[14]-camPos.z;
+            projectGlass.push_back({i,x*x+y*y+z*z});
+        }
+        astraSortGlass(projectGlass);
         auto drawProject = [&](bool glassPass) {
-            for (int i=0; i<ASTRA_PROJECT_COUNT; ++i) {
+            const int count=glassPass ? (int)projectGlass.size() : ASTRA_PROJECT_COUNT;
+            for (int j=0; j<count; ++j) {
+                const int i=glassPass ? projectGlass[j].index : j;
+                if(glassPass && j>0 && j<4) {
+                    glfn::ActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,fbo.backdropTex);
+                    glCopyTexSubImage2D(GL_TEXTURE_2D,0,0,0,0,0,rw,rh);
+                }
                 const AstraProjectObject& o = ASTRA_PROJECT_OBJECTS[i];
-                const bool glass = o.material >= 1 && o.material <= 3;
+                const AstraProjectMesh* pm=o.asset>=0 ? &ASTRA_PROJECT_MESHES[o.asset] : nullptr;
+                const bool gltf=pm && pm->hasMaterial;
+                const AstraProjectPreset& preset=ASTRA_PROJECT_PRESETS[o.material];
+                const bool glass = !gltf && preset.transmission > 0.05f;
                 if (!o.visible || glass != glassPass) continue;
-                const float colors[10][3] = {{.98f,.99f,1},{.88f,.97f,1},{.95f,.98f,1},{.18f,.92f,.56f},{1,.73f,.22f},{.85f,.06f,.18f},{.93f,.91f,.87f},{.75f,.78f,.8f},{.06f,.12f,.16f},{.45f,.4f,.9f}};
-                const float metal[10] = {1,0,0,0,1,.38f,0,0,.8f,.5f};
-                const float rough[10] = {.02f,.025f,.015f,.025f,.3f,.42f,.56f,.72f,.2f,.12f};
                 pbrProg.setInt("u_CurrentEntityId", 5000+i);
-                pbrProg.setInt("u_PatternType", o.material==6?2:o.material==8?5:o.material==9?4:0);
+                pbrProg.setInt("u_PatternType", preset.pattern);
                 pbrProg.setInt("u_UseAlbedoMap",0);
-                pbrProg.setVec3("u_Albedo",colors[o.material][0],colors[o.material][1],colors[o.material][2]);
-                pbrProg.setFloat("u_Metallic",metal[o.material]); pbrProg.setFloat("u_Roughness",rough[o.material]);
-                pbrProg.setFloat("u_Clearcoat",glass ? .6f : .25f);
-                pbrProg.setFloat("u_Transmission",glass ? .96f : 0); pbrProg.setFloat("u_IOR",o.material==2 ? 2.42f : o.material==3 ? 1.62f : 1.52f);
+                pbrProg.setVec3("u_Albedo",preset.albedo[0],preset.albedo[1],preset.albedo[2]);
+                pbrProg.setFloat("u_Metallic",preset.metallic);pbrProg.setFloat("u_Roughness",preset.roughness);
+                pbrProg.setFloat("u_Clearcoat",preset.clearcoat);
+                pbrProg.setFloat("u_Transmission",preset.transmission);pbrProg.setFloat("u_IOR",preset.ior);
                 pbrProg.setInt("u_UseBackdropRefraction",glass?1:0);
-                pbrProg.setMat4("u_Model",Mat4::trs(Vec3(o.p[0],o.p[1],o.p[2]), Vec3(o.r[0]*PI_F/180,o.r[1]*PI_F/180,o.r[2]*PI_F/180), Vec3(o.s[0],o.s[1],o.s[2])));
-                MeshGL* meshes[] = {&boxMesh,&sphereMesh,&heroMeshes[4],&heroMeshes[3],&sphereMesh,&heroMeshes[5]};
-                MeshGL* mesh=meshes[o.shape]; mesh->draw(); ++lastDrawCalls; lastTriangles+=mesh->triCount;
+                pbrProg.setInt("u_ProjectGltfMaterial",gltf?1:0);
+                if(gltf) {
+                    pbrProg.setInt("u_PatternType",0);
+                    pbrProg.setVec3("u_Albedo",pm->color[0],pm->color[1],pm->color[2]);
+                    pbrProg.setFloat("u_Metallic",pm->metallic);pbrProg.setFloat("u_Roughness",pm->roughness);
+                    pbrProg.setFloat("u_Clearcoat",0);pbrProg.setFloat("u_Transmission",0);
+                    pbrProg.setVec3("u_Emissive",pm->emissive[0],pm->emissive[1],pm->emissive[2]);
+                    if(pm->image) {glfn::ActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,projectTextures[o.asset]);pbrProg.setInt("u_UseAlbedoMap",2);}
+                } else pbrProg.setVec3("u_Emissive",preset.emissive[0],preset.emissive[1],preset.emissive[2]);
+                Mat4 model{};
+                std::memcpy(model.m, (ASTRA_PROJECT_ANIM || ASTRA_PHYSICS_COUNT || ASTRA_PROJECT_SCRIPT_COUNT) ? projectWorld[i] : o.model, sizeof(model.m));
+                pbrProg.setMat4("u_Model", model);
+                MeshGL* mesh=o.asset>=0 ? &projectMeshes[o.asset] : &projectPrimitives[o.shape];
+                const bool twoSided=o.asset>=0 && (!gltf || pm->doubleSided);
+                if(twoSided)glDisable(GL_CULL_FACE);
+                mesh->draw(); ++lastDrawCalls; lastTriangles+=mesh->triCount;
+                if(twoSided)glEnable(GL_CULL_FACE);
             }
             pbrProg.setFloat("u_Transmission",0); pbrProg.setInt("u_UseBackdropRefraction",0);
+            pbrProg.setInt("u_ProjectGltfMaterial",0);pbrProg.setInt("u_UseAlbedoMap",0);pbrProg.setVec3("u_Emissive",0,0,0);
         };
         drawProject(false);
 #else
@@ -1360,7 +1465,7 @@ struct BenchmarkApp {
 
         // 4. True See-Through Snell Optical Glass Pass (VRAM Backdrop Copy!)
 #ifdef ASTRA_PROJECT_BUILD
-        if (true) {
+        if (!projectGlass.empty()) {
 #else
         if (heroIsGlass) {
 #endif
@@ -1451,6 +1556,8 @@ struct BenchmarkApp {
         glDrawArrays(GL_TRIANGLES, 0, 3);
         glDisable(GL_BLEND);
 
+        gpuTimer.end();
+        hasRenderedProfile=true;
         if (screenshot) { std::wstring name; screenshot=false; if (saveScreenshotBMP(winW,winH,name)) { statusToast=L"Скриншот: "+name; } else statusToast=L"Не удалось сохранить скриншот"; toastTimer=4; }
         SwapBuffers(hdc);
     }
@@ -1525,7 +1632,9 @@ struct BenchmarkApp {
         hud.fillRect(8, 8, panelW, winH - 8, 10, 15, 28, 225);
         hud.strokeRect(8, 8, panelW, winH - 8, 56, 189, 248, 150);
         hud.drawText(20, 16, L"ASTRAFORGE 3D  •  PC STUDIO", hud.fontMed, 125, 211, 252);
-        wchar_t info[128]; std::swprintf(info,128,L"%.0f FPS  |  F11: экран  •  F12: снимок",liveFps);
+        wchar_t info[128];
+        if(liveFps>=0) std::swprintf(info,128,L"%.0f FPS  |  F11: экран  •  F12: снимок",liveFps);
+        else std::swprintf(info,128,L"FPS: н/д  |  F11: экран  •  F12: снимок");
         hud.drawText(20, 43, info, hud.fontSmall, 180, 210, 235);
         auto button = [&](int id, int x, int y, int w, int h, const wchar_t* label, bool on=false) {
             if ((y < 140 && id >= 200) || y+h > winH-40) return;
@@ -1570,6 +1679,22 @@ struct BenchmarkApp {
             row(BTN_SAVE_REPORT,L"Сохранить отчёт TXT"); row(260,L"Режим масштабирования");
             hud.drawText(22,y, kUpscalers[activeUpscaler].labelW,hud.fontSmall,125,211,252); y+=25;
             row(BTN_VSYNC,L"VSync",vsyncEnabled); row(261,L"Каркас фигуры",wire); row(262,L"Скриншот BMP (F12)");
+            wchar_t metric[128];
+            if (renderThreadCpuMs >= 0) std::swprintf(metric,128,L"CPU поток: %.2f мс",renderThreadCpuMs);
+            else std::swprintf(metric,128,L"CPU поток: н/д");
+            if (y >= 140 && y < winH-40) hud.drawText(22,y,metric,hud.fontSmall,180,210,235); y+=22;
+            if (processWorkingSetMiB >= 0) std::swprintf(metric,128,L"Память процесса: %.1f МиБ",processWorkingSetMiB);
+            else std::swprintf(metric,128,L"Память процесса: н/д");
+            if (y >= 140 && y < winH-40) hud.drawText(22,y,metric,hud.fontSmall,180,210,235); y+=22;
+            if (gpuRenderMs >= 0) std::swprintf(metric,128,L"GPU: %.2f мс (с задержкой)",gpuRenderMs);
+            else std::swprintf(metric,128,L"GPU: н/д");
+            if (y >= 140 && y < winH-40) hud.drawText(22,y,metric,hud.fontSmall,180,210,235); y+=22;
+            if (demoPhysicsWallMs >= 0) std::swprintf(metric,128,L"Физика демо: %.2f мс",demoPhysicsWallMs);
+            else std::swprintf(metric,128,L"Физика демо: н/д");
+            if (y >= 140 && y < winH-40) hud.drawText(22,y,metric,hud.fontSmall,180,210,235); y+=22;
+            if (projectPhysicsWallMs >= 0) std::swprintf(metric,128,L"Физика сфер: %.2f мс",projectPhysicsWallMs);
+            else std::swprintf(metric,128,L"Физика проекта: н/д");
+            if (y >= 140 && y < winH-40) hud.drawText(22,y,metric,hud.fontSmall,180,210,235);
         }
         hud.drawText(20,winH-32,L"Колесо: прокрутка / масштаб",hud.fontSmall,160,185,210);
 
@@ -1927,6 +2052,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int nCmdShow) {
     if (rend) std::snprintf(g_App.hw.gpuName, sizeof(g_App.hw.gpuName), "%s", rend);
     if (vend) std::snprintf(g_App.hw.gpuVendor, sizeof(g_App.hw.gpuVendor), "%s", vend);
     if (ver)  std::snprintf(g_App.hw.glVersion, sizeof(g_App.hw.glVersion), "%s", ver);
+    if (g_App.gpuQueryBackend.load(ver)) g_App.gpuTimer.init(g_App.gpuQueryBackend);
 
     // Query Dedicated VRAM (NVIDIA / AMD)
     GLint vramKB = 0;
@@ -1985,6 +2111,32 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int nCmdShow) {
 #ifdef ASTRA_PROJECT_BUILD
     g_App.map = ASTRA_PROJECT_MAP;
     g_App.activeTrafficCount = 0;
+    projectPhysics.initialize(ASTRA_PHYSICS_BODIES,ASTRA_PHYSICS_ENTITIES,ASTRA_PHYSICS_COUNT,ASTRA_PHYSICS_TYPES,ASTRA_PHYSICS_STATICS,ASTRA_PHYSICS_STATIC_COUNT,ASTRA_PHYSICS_MATERIALS,ASTRA_PHYSICS_STATIC_ENTITIES);
+    for(int i=0;i<ASTRA_PROJECT_COUNT;i++)std::memcpy(projectWorld[i],ASTRA_PROJECT_OBJECTS[i].model,sizeof(projectWorld[i]));
+#ifdef ASTRA_PROJECT_SCRIPT_RUNTIME
+    if(MessageBoxW(g_App.hwnd,L"This scene contains JavaScript. Scripts are not an OS security sandbox. Run only code you trust. Continue?",L"AstraForge Script Warning",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)!=IDYES){timeEndPeriod(1);return 1;}
+    if(!projectScriptScene.initialize(ASTRA_PROJECT_NODES,ASTRA_PROJECT_COUNT,ASTRA_PROJECT_SCRIPTS,ASTRA_PROJECT_SCRIPT_COUNT) || !projectScriptScene.copy(projectWorld)) {
+        const auto failure=projectScriptScene.lastFailure();wchar_t message[256];
+        if(failure.phase==AstraProjectScriptScene::Phase::Script && failure.node>=0 && failure.scene==astra_scene::Status::ScriptFailure)
+            std::swprintf(message,256,L"Failed to load script %d on object %d: %ls. Check the source and runtime limits.",failure.script+1,failure.node+1,projectScriptStatus(failure.detail));
+        else std::swprintf(message,256,L"Script scene could not initialize (stage %d, object %d, runtime status %d).",(int)failure.phase,failure.node+1,(int)failure.scene);
+        MessageBoxW(g_App.hwnd,message,L"AstraForge",MB_OK|MB_ICONERROR);timeEndPeriod(1);return 1;
+    }
+#endif
+    for(int i=0;i<6;++i) {
+        const AstraPrimitiveMesh& m=ASTRA_PRIMITIVES[i];
+        if(m.vertices)projectPrimitives[i].upload(std::vector<float>(m.vertices,m.vertices+m.vertexValues),
+                                                  std::vector<uint32_t>(m.indices,m.indices+m.indexCount));
+    }
+    for(int i=0;i<ASTRA_PROJECT_MESH_COUNT;++i) {
+        const AstraProjectMesh& m=ASTRA_PROJECT_MESHES[i];
+        projectMeshes[i].upload(std::vector<float>(m.vertices,m.vertices+m.vertexValues),
+                                std::vector<uint32_t>(m.indices,m.indices+m.indexCount));
+        if(m.image && !(projectTextures[i]=astraLoadProjectTexture(m))) {
+            MessageBoxW(g_App.hwnd,L"Failed to decode or upload a project texture.",L"AstraForge",MB_OK|MB_ICONERROR);
+            timeEndPeriod(1);return 1;
+        }
+    }
 #endif
     g_App.setVsync(false); // Uncap FPS immediately so user sees real GPU performance!
 
@@ -1999,12 +2151,13 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int nCmdShow) {
         g_App.startBenchmark();
     }
 
-    LARGE_INTEGER qpcFreq{}, lastCounter{}, nowCounter{};
-    QueryPerformanceFrequency(&qpcFreq);
-    QueryPerformanceCounter(&lastCounter);
+    LARGE_INTEGER qpcFreq{}, nowCounter{};
+    FrameIntervalClock frameClock;
+    if(!QueryPerformanceFrequency(&qpcFreq) || qpcFreq.QuadPart<=0)qpcFreq.QuadPart=0;
+    // The first frame establishes a start baseline; it is not an interval.
 
     double statAccumSec = 0.0;
-    int statFrames = 0;
+    double memorySampleSec = 1.0;
     std::vector<double> rollingWindow;
     rollingWindow.reserve(512);
 
@@ -2017,39 +2170,81 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int nCmdShow) {
         }
         if (!g_App.running) break;
 
-        QueryPerformanceCounter(&nowCounter);
-        double dt = (double)(nowCounter.QuadPart - lastCounter.QuadPart) / (double)qpcFreq.QuadPart;
-        lastCounter = nowCounter;
-        if (dt <= 0.0) dt = 0.0001;
-        if (dt > 0.25) dt = 0.25;
-
-        float ms = (float)(dt * 1000.0);
-        g_App.frameMsRing[g_App.ringHead] = ms;
-        g_App.ringHead = (g_App.ringHead + 1) % BenchmarkApp::GRAPH_LEN;
-        if (g_App.ringCount < BenchmarkApp::GRAPH_LEN) ++g_App.ringCount;
-
-        statAccumSec += dt;
-        ++statFrames;
-        rollingWindow.push_back(dt);
+        if(qpcFreq.QuadPart<=0 && !QueryPerformanceFrequency(&qpcFreq))qpcFreq.QuadPart=0;
+        const bool clockOk=qpcFreq.QuadPart>0 && QueryPerformanceCounter(&nowCounter);
+        double frameInterval=0;
+        const bool hasInterval=frameClock.sample(clockOk,nowCounter.QuadPart,qpcFreq.QuadPart,frameInterval);
+        // A fallback keeps simulation responsive but never becomes an FPS sample.
+        const double dt=hasInterval ? std::min(frameInterval,0.25) : 1.0/60.0;
         g_App.hudRefreshAccum += (float)dt;
-
-        if (statAccumSec >= 0.25) {
-            g_App.liveFps = (double)statFrames / statAccumSec;
-            g_App.liveMs = (statAccumSec / (double)statFrames) * 1000.0;
-            std::sort(rollingWindow.begin(), rollingWindow.end(), std::greater<double>());
-            int nWorst = std::max(1, (int)rollingWindow.size() / 20);
-            double wSum = 0.0;
-            for (int i = 0; i < nWorst; ++i) wSum += rollingWindow[i];
-            g_App.liveLow1Fps = (double)nWorst / std::max(1e-6, wSum);
-            rollingWindow.clear();
-            statAccumSec = 0.0;
-            statFrames = 0;
+        if(hasInterval) {
+            float ms=(float)(frameInterval*1000.0);
+            g_App.frameMsRing[g_App.ringHead]=ms;
+            g_App.ringHead=(g_App.ringHead+1)%BenchmarkApp::GRAPH_LEN;
+            if(g_App.ringCount<BenchmarkApp::GRAPH_LEN)++g_App.ringCount;
+            statAccumSec+=frameInterval;rollingWindow.push_back(frameInterval);
+            if(statAccumSec>=0.25) {
+                const FrameStatistics stats=measureFrameStatistics(rollingWindow);
+                g_App.liveFps=stats.available?stats.fps:-1.0;
+                g_App.liveMs=stats.frameMs;g_App.liveLow1Fps=stats.low1Fps;
+                rollingWindow.clear();statAccumSec=0.0;
+            }
+        } else {
+            // Do not display a previous window after a lost/invalid clock.
+            statAccumSec=0.0;rollingWindow.clear();g_App.ringHead=0;g_App.ringCount=0;
+            g_App.liveFps=-1.0;g_App.liveMs=0.0;g_App.liveLow1Fps=0.0;
         }
 
-        g_App.stepSimulation((float)dt);
+        LARGE_INTEGER workStart{}, workEnd{};
+        bool workClock=qpcFreq.QuadPart>0 && QueryPerformanceCounter(&workStart);
+        double cpuStart=0, cpuEnd=0;
+        bool cpuAvailable=readRenderThreadCpuMs(cpuStart);
+#ifdef ASTRA_PROJECT_BUILD
+#ifdef ASTRA_PROJECT_SCRIPT_RUNTIME
+        if(!projectScriptScene.advance(dt,projectWorld)) {
+            MessageBoxW(g_App.hwnd,L"Script scene transform exceeded runtime limits.",L"AstraForge",MB_OK|MB_ICONERROR);break;
+        }
+        for(int i=0;i<ASTRA_PROJECT_SCRIPT_COUNT;i++) {
+            astra_scene::ScriptResult result{};
+            if(projectScriptScene.scriptResult(i,result) && !result.enabled && !(reportedScriptFailures & (1u<<i))) {
+                reportedScriptFailures|=1u<<i;wchar_t message[160];
+                std::swprintf(message,160,L"Script %d on object %d disabled: %ls",i+1,result.node+1,projectScriptStatus(result.status));
+                g_App.statusToast=message;g_App.toastTimer=6;g_App.hudRefreshAccum=1;
+            }
+        }
+#else
+        if (ASTRA_PROJECT_ANIM) {
+            projectTime += dt;
+            astraAnimate(ASTRA_PROJECT_NODES, ASTRA_PROJECT_COUNT, projectTime, projectWorld);
+        }
+#endif
+        if(ASTRA_PHYSICS_COUNT) {
+            LARGE_INTEGER physicsStart{},physicsEnd{};
+            bool projectClock=qpcFreq.QuadPart>0 && QueryPerformanceCounter(&physicsStart);
+            if(!projectPhysics.advance(dt)) {MessageBoxW(g_App.hwnd,L"Project physics failed due to invalid state.",L"AstraForge",MB_OK|MB_ICONERROR);break;}
+            projectPhysics.apply(projectWorld);
+            g_App.projectPhysicsWallMs=projectClock && QueryPerformanceCounter(&physicsEnd) && physicsEnd.QuadPart>=physicsStart.QuadPart
+                ? 1000.0*(physicsEnd.QuadPart-physicsStart.QuadPart)/(double)qpcFreq.QuadPart : -1.0;
+        }
+#endif
+        g_App.stepSimulation((float)dt,frameInterval);
         g_App.renderFrame();
+        g_App.frameWorkWallMs=workClock && QueryPerformanceCounter(&workEnd) && workEnd.QuadPart>=workStart.QuadPart
+            ? 1000.0*(workEnd.QuadPart-workStart.QuadPart)/(double)qpcFreq.QuadPart : -1.0;
+        g_App.renderThreadCpuMs=cpuAvailable && readRenderThreadCpuMs(cpuEnd) && cpuEnd>=cpuStart ? cpuEnd-cpuStart : -1.0;
+        memorySampleSec+=dt;
+        if(memorySampleSec>=0.5) {
+            PROCESS_MEMORY_COUNTERS pm{}; pm.cb=sizeof(pm);
+            g_App.processWorkingSetMiB=GetProcessMemoryInfo(GetCurrentProcess(),&pm,sizeof(pm)) ? (double)pm.WorkingSetSize/(1024.0*1024.0) : -1.0;
+            memorySampleSec=0.0;
+        }
     }
 
+#ifdef ASTRA_PROJECT_BUILD
+    for(int i=0;i<6;i++) projectPrimitives[i].destroy();
+    for(int i=0;i<ASTRA_PROJECT_MESH_COUNT;i++) {projectMeshes[i].destroy();if(projectTextures[i])glDeleteTextures(1,&projectTextures[i]);}
+#endif
+    g_App.gpuTimer.shutdown();
     g_App.fbo.destroy();
     timeEndPeriod(1);
     return 0;

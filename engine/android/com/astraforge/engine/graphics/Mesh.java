@@ -5,6 +5,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 import java.nio.ShortBuffer;
+import java.nio.IntBuffer;
 
 /**
  * Hardware-accelerated OpenGL ES 3.0 VAO/VBO/IBO Mesh supporting VAO batching
@@ -22,9 +23,12 @@ public final class Mesh {
     private final FloatBuffer vertexBuffer;
     private final ShortBuffer indexBuffer;
     private final ShortBuffer wireBuffer;
+    private final IntBuffer intIndexBuffer, intWireBuffer;
+    private final boolean index32;
     private boolean uploaded = false;
 
     public Mesh(float[] interleavedVertices, short[] triangleIndices, short[] wireIndices) {
+        this.index32=false; this.intIndexBuffer=null; this.intWireBuffer=null;
         this.indexCount = triangleIndices.length;
         this.triangleCount = triangleIndices.length / 3;
         this.wireIndexCount = wireIndices != null ? wireIndices.length : 0;
@@ -44,6 +48,20 @@ public final class Mesh {
         } else {
             this.wireBuffer = null;
         }
+    }
+
+    /** 32-bit indices for project meshes exceeding the unsigned-short limit. */
+    public Mesh(float[] vertices, int[] indices, int[] wires) {
+        index32=true; indexBuffer=null; wireBuffer=null;
+        indexCount=indices.length; triangleCount=indices.length/3; wireIndexCount=wires==null?0:wires.length;
+        vertexBuffer=ByteBuffer.allocateDirect(vertices.length*4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+        vertexBuffer.put(vertices).position(0);
+        intIndexBuffer=ByteBuffer.allocateDirect(indices.length*4).order(ByteOrder.nativeOrder()).asIntBuffer();
+        intIndexBuffer.put(indices).position(0);
+        if(wireIndexCount>0) {
+            intWireBuffer=ByteBuffer.allocateDirect(wires.length*4).order(ByteOrder.nativeOrder()).asIntBuffer();
+            intWireBuffer.put(wires).position(0);
+        } else intWireBuffer=null;
     }
 
     public void ensureUploaded() {
@@ -72,13 +90,23 @@ public final class Mesh {
         GLES30.glVertexAttribPointer(2, 2, GLES30.GL_FLOAT, false, stride, 6 * 4);
 
         GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, iboId);
-        indexBuffer.position(0);
-        GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, indexBuffer.capacity() * 2, indexBuffer, GLES30.GL_STATIC_DRAW);
+        if(index32) {
+            intIndexBuffer.position(0);
+            GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, intIndexBuffer.capacity()*4, intIndexBuffer, GLES30.GL_STATIC_DRAW);
+        } else {
+            indexBuffer.position(0);
+            GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, indexBuffer.capacity()*2, indexBuffer, GLES30.GL_STATIC_DRAW);
+        }
 
-        if (wireBuffer != null) {
+        if (wireIndexCount > 0) {
             GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, wireIboId);
-            wireBuffer.position(0);
-            GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, wireBuffer.capacity() * 2, wireBuffer, GLES30.GL_STATIC_DRAW);
+            if(index32) {
+                intWireBuffer.position(0);
+                GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, intWireBuffer.capacity()*4, intWireBuffer, GLES30.GL_STATIC_DRAW);
+            } else {
+                wireBuffer.position(0);
+                GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, wireBuffer.capacity()*2, wireBuffer, GLES30.GL_STATIC_DRAW);
+            }
             GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, iboId);
         }
 
@@ -97,7 +125,7 @@ public final class Mesh {
     }
 
     public void drawBoundTriangles() {
-        GLES30.glDrawElements(GLES30.GL_TRIANGLES, indexCount, GLES30.GL_UNSIGNED_SHORT, 0);
+        GLES30.glDrawElements(GLES30.GL_TRIANGLES, indexCount, index32 ? GLES30.GL_UNSIGNED_INT : GLES30.GL_UNSIGNED_SHORT, 0);
     }
 
     public void drawTriangles() {
@@ -111,7 +139,7 @@ public final class Mesh {
         if (wireIndexCount <= 0) return;
         GLES30.glBindVertexArray(vaoId);
         GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, wireIboId);
-        GLES30.glDrawElements(GLES30.GL_LINES, wireIndexCount, GLES30.GL_UNSIGNED_SHORT, 0);
+        GLES30.glDrawElements(GLES30.GL_LINES, wireIndexCount, index32 ? GLES30.GL_UNSIGNED_INT : GLES30.GL_UNSIGNED_SHORT, 0);
         GLES30.glBindVertexArray(0);
     }
 }

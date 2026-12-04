@@ -1,8 +1,11 @@
+import {validateGltfMaterial, MAX_TEXTURE_CHARS} from './gltfMaterial.js';
 import { MAX_ASSETS, MAX_ASSET_CHARS, parseProjectObj } from './objAssets.js';
 
 /** Versioned, portable authoring data. No DOM or WebGL dependency. */
-export const PROJECT_VERSION = 4;
+export const PROJECT_VERSION = 6;
 export const MAX_OBJECTS = 256;
+// Keep in sync with the native build and editor server limits.
+export const MAX_PROJECT_BYTES = 16 * 1024 * 1024;
 // Copy authoring containers, but keep immutable source strings shared by undo snapshots.
 // All committed values have passed the plain-data schema before they reach this helper.
 const clone = x => Array.isArray(x) ? x.map(clone) :
@@ -16,7 +19,7 @@ const vec = (v, min, max, field) => {
   return v.map((n) => finite(n, min, max, field));
 };
 export function validateProject(input) {
-  if (!input || input.format !== 'AstraForgeScene' || ![1, 2, 3, PROJECT_VERSION].includes(input.version)) throw new Error('Неподдерживаемый формат или версия проекта');
+  if (!input || input.format !== 'AstraForgeScene' || ![1, 2, 3, 4, 5, PROJECT_VERSION].includes(input.version)) throw new Error('Неподдерживаемый формат или версия проекта');
   if (typeof input.name !== 'string' || input.name.length > 100) throw new Error('Некорректное имя проекта');
   const env = input.environment;
   if (!env || !Number.isInteger(env.map) || env.map < 0 || env.map > 4) throw new Error('Некорректная карта');
@@ -25,16 +28,25 @@ export function validateProject(input) {
     throw new Error('Ресурсы моделей требуют формат сцены v3');
   const rawAssets=input.assets === undefined ? [] : input.assets;
   if (!Array.isArray(rawAssets) || rawAssets.length > MAX_ASSETS) throw new Error(`Максимум OBJ ресурсов: ${MAX_ASSETS}`);
-  const assetIds=new Set(); let totalChars=0;
+  const assetIds=new Set(); let totalChars=0, textureChars=0, texturePixels=0;
   const assets=rawAssets.map(a=>{
     if (!a || typeof a.id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(a.id) || assetIds.has(a.id)) throw Error('Некорректный или повторяющийся ID ресурса');
     if (typeof a.name !== 'string' || !a.name.trim() || a.name.length>100 || a.format !== 'obj') throw Error('Некорректный OBJ ресурс');
     if (typeof a.source !== 'string') throw Error('Некорректный исходный OBJ');
     totalChars+=a.source.length; if(totalChars>MAX_ASSET_CHARS) throw Error('Общий размер OBJ превышает 512 Ки символов');
     parseProjectObj(a.source); assetIds.add(a.id);
-    return {id:a.id,name:a.name,format:'obj',source:a.source};
+    const result={id:a.id,name:a.name,format:'obj',source:a.source};
+    if(a.gltfMaterial!==undefined) {
+      if(input.version<5)throw Error('Материалы glTF требуют формат сцены v5');
+      result.gltfMaterial=validateGltfMaterial(a.gltfMaterial);
+      textureChars+=result.gltfMaterial.texture?.uri.length??0;
+      const tex=result.gltfMaterial.texture;
+      if(tex)texturePixels+=tex.width*tex.height;
+      if(textureChars>MAX_TEXTURE_CHARS || texturePixels>16777216)throw Error('Общий размер текстур превышает лимит проекта');
+    }
+    return result;
   });
-  const ids = new Set();
+  const ids = new Set(); let scriptCount=0,scriptBytes=0;
   const objects = input.objects.map((o) => {
     if (!o || typeof o.id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(o.id) || ids.has(o.id)) throw new Error('Повторяющийся или некорректный ID объекта');
     ids.add(o.id);
@@ -54,6 +66,14 @@ export function validateProject(input) {
         return { type:'RigidBody', mode:c.mode, mass:finite(c.mass,0.05,10000,'масса'),
           restitution:finite(c.restitution,0,1,'упругость'), friction:finite(c.friction,0,1,'трение') };
       }
+      if (c.type === 'Script' && input.version >= 6) {
+        if(typeof c.source!=='string' || !c.source.length || c.source.includes('\0'))throw Error('Некорректный исходный текст скрипта');
+        for(const ch of c.source) {const cp=ch.codePointAt(0);if(cp>=0xd800 && cp<=0xdfff)throw Error('Некорректный Unicode в скрипте');}
+        const bytes=new TextEncoder().encode(c.source).length;
+        if(bytes>65536)throw Error('Скрипт превышает 64 КиБ UTF-8');
+        scriptCount++;scriptBytes+=bytes;if(scriptCount>16 || scriptBytes>256*1024)throw Error('Превышен лимит скриптов сцены');
+        return {type:'Script',source:c.source};
+      }
       if (c.type === 'TransformAnimation' && input.version >= 4) {
         const duration=finite(c.duration,0.05,600,'длительность анимации');
         if (typeof c.loop !== 'boolean' || !Array.isArray(c.keys) || c.keys.length<2 || c.keys.length>64)
@@ -70,6 +90,7 @@ export function validateProject(input) {
       }
       throw Error('Неподдерживаемый компонент');
     });
+    if(normalized.some(c=>c.type==='Script') && normalized.length>1)throw Error('Скрипт несовместим с физикой и анимацией на одном объекте');
     const body=normalized.find(c=>c.type==='RigidBody');
     if (body && normalized.length>1) throw Error('Анимация и физическое тело на одном объекте пока несовместимы');
     const assetId=o.assetId == null ? null : o.assetId;

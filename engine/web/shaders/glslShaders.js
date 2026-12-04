@@ -175,6 +175,7 @@ uniform int u_CurrentEntityId;
 
 uniform sampler2D u_AlbedoMap;
 uniform int u_UseAlbedoMap;
+uniform int u_ProjectGltfMaterial;
 uniform float u_TexDetailScale;
 uniform float u_TexEmissiveBoost;
 
@@ -416,6 +417,7 @@ vec3 traceLiteRay(vec3 ro, vec3 rd, float rough) {
 
 void main() {
   vec3 geomN = normalize(v_WorldNormal);
+  if (u_ProjectGltfMaterial == 1 && !gl_FrontFacing) geomN = -geomN;
   vec3 N = geomN;
   vec3 V = normalize(u_CamPos - v_WorldPos);
   vec3 L = normalize(u_SunDir);
@@ -440,6 +442,13 @@ void main() {
       float lum = dot(texLinear, vec3(0.35, 0.45, 0.20));
       extraEmissive += texLinear * smoothstep(0.28, 0.75, lum) * u_TexEmissiveBoost;
     }
+  }
+
+  // glTF baseColorTexture is sRGB and modulates the linear baseColorFactor.
+  if (u_UseAlbedoMap == 2) {
+    vec3 s = texture(u_AlbedoMap, v_UV).rgb;
+    vec3 linear = mix(s / 12.92, pow((s + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), s));
+    baseColor *= linear;
   }
 
   if (u_PatternType == 1) {

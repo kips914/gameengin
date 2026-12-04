@@ -185,6 +185,7 @@ uniform int u_LiteRayEnabled;
 uniform int u_NanoGIEnabled;
 
 uniform int u_UseAlbedoMap;
+uniform int u_ProjectGltfMaterial;
 uniform sampler2D u_AlbedoMap;
 uniform float u_TexDetailScale;
 uniform float u_TexEmissiveBoost;
@@ -374,6 +375,7 @@ vec3 traceLiteRay(vec3 ro, vec3 rd, float rough) {
 
 void main() {
   vec3 geomN = normalize(v_WorldNormal);
+  if (u_ProjectGltfMaterial == 1 && !gl_FrontFacing) geomN = -geomN;
   vec3 N = geomN;
   vec3 V = normalize(u_CamPos - v_WorldPos);
   vec3 L = normalize(u_SunDir);
@@ -399,6 +401,12 @@ void main() {
     }
   }
 
+  if (u_UseAlbedoMap == 2) {
+    vec3 s = texture(u_AlbedoMap, v_UV).rgb;
+    vec3 linear = mix(s / 12.92, pow((s + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), s));
+    baseColor *= linear;
+  }
+
   if (u_PatternType == 1) {
     float radial = length(v_WorldPos.xz);
     vec2 tileUV = fract(v_WorldPos.xz * 0.5);
@@ -422,6 +430,12 @@ void main() {
     baseColor = mix(baseColor, vec3(0.76, 0.58, 0.26), goldVein * 0.72);
     N = normalize(N + vec3(n2 - 0.5, n1 - 0.5, (n1 + n2) * 0.5 - 0.5) * 0.14);
     rough = clamp(0.24 + darkVein * 0.28, 0.18, 0.75);
+  } else if (u_PatternType == 3) {
+    float groove1 = sin(v_LocalPos.y * 165.0 + v_LocalPos.x * 35.0);
+    float groove2 = cos(v_LocalPos.z * 155.0 - v_LocalPos.y * 40.0);
+    N = normalize(N + vec3(groove1 * 0.09, groove2 * 0.05, -groove1 * 0.09));
+    baseColor = mix(u_Albedo * 0.88, u_Albedo * 1.08, groove1 * 0.5 + 0.5);
+    rough = clamp(rough + groove1 * 0.06, 0.20, 0.48);
   } else if (u_PatternType == 4) {
     // Chameleon Thin-Film Iridescent Titanium
     float ndv = clamp(dot(N, V), 0.0, 1.0);
@@ -469,6 +483,12 @@ void main() {
         metal = 0.04; rough = 0.64; baseColor *= 0.94;
       }
     }
+  } else if (u_PatternType == 10) {
+    float grain = noise3(v_LocalPos * 38.0);
+    N = normalize(N + vec3(grain - 0.5, (1.0 - grain) - 0.5, grain * 0.5 - 0.25) * 0.12);
+    baseColor = u_Albedo * (0.93 + 0.12 * grain);
+    rough = max(rough, 0.72);
+    metal = 0.0;
   }
 
   float NdotV = max(dot(N, V), 0.001);

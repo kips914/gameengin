@@ -1,0 +1,24 @@
+{
+  "format": "AstraForgeScene",
+  "version": 6,
+  "name": "Trusted JavaScript example (Windows only)",
+  "environment": {"map": 0, "sunAzimuth": 42, "sunElevation": 52},
+  "assets": [],
+  "objects": [
+    {
+      "id": "moving", "name": "Scripted parent", "shape": 0, "material": 1,
+      "position": [0, 1, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1], "visible": true,
+      "parentId": null,
+      "components": [{"type": "Script", "source": "// Trusted code only; not a security sandbox.\nlet time = 0;\nfunction update(dt, self) {\n  time += dt;\n  self.y = 1 + Math.sin(time) * 0.5;\n}\n"}]
+    },
+    {
+      "id": "child", "name": "Animated child", "shape": 1, "material": 4,
+      "position": [2, 0, 0], "rotation": [0, 0, 0], "scale": [0.5, 0.5, 0.5], "visible": true,
+      "parentId": "moving",
+      "components": [{"type": "TransformAnimation", "duration": 2, "loop": true, "keys": [
+        {"time": 0, "position": [0, 0, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1]},
+        {"time": 2, "position": [0, 0, 0], "rotation": [0, 360, 0], "scale": [1, 1, 1]}
+      ]}]
+    }
+  ]
+}

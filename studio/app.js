@@ -14,6 +14,10 @@ import {
 const canvas = document.getElementById('glCanvas');
 const engine = new AstraForgeEngine(canvas);
 
+document.getElementById('btnProfilerJson').addEventListener('click', () => {
+  const url=URL.createObjectURL(new Blob([JSON.stringify(engine.profiler.snapshot(),null,2)],{type:'application/json'}));
+  const link=document.createElement('a');link.href=url;link.download='astraforge-profiler.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+});
 let selectedExplosionIndex = 0;
 
 // Sync initial Platform Mode UI (Phone vs PC)
@@ -928,8 +932,14 @@ function loop(now) {
         ? `${dlssLabel}: ${Math.round(srCfg.scale * 100)}% (-${Math.round(engine.hyperOpt.savedPixelPct)}% GPU)`
         : `HyperOpt v2.1: -${Math.round(engine.hyperOpt.savedPixelPct)}% GPU`;
 
+    const fmt=n=>n===null?'н/д':`${n.toFixed(2)} мс`;
+    const snap=p.snapshot().metrics;
+    const heap=snap.jsHeapBytes===null?'н/д':`${(snap.jsHeapBytes/1048576).toFixed(1)} МиБ`;
+    document.getElementById('ProfilerReadout').textContent=
+      `Профайлер · render FPS: ${snap.fps===null?'н/д':snap.fps.toFixed(1)} · работа потока: ${fmt(snap.frameWorkWallMs)} · GPU (с задержкой): ${fmt(snap.gpuRenderMs)} · физика: ${fmt(snap.physicsWallMs)} · JS heap: ${heap}`;
+    const physicsLabel = p.hasTimingSamples ? `${p.physicsMs.toFixed(2)} мс` : 'н/д';
     document.getElementById('physBadge').textContent =
-      `${engine.physics.fluxPhysEnabled ? 'FluxPhys™' : 'Phys v2.1'}: ${p.physicsMs.toFixed(2)} мс`;
+      `${engine.physics.fluxPhysEnabled ? 'FluxPhys™' : 'Phys v2.1'}: ${physicsLabel}`;
 
     document.getElementById('texBadge').textContent =
       engine.engineVersion === '3.0.0'
@@ -939,7 +949,7 @@ function loop(now) {
     document.getElementById('HierarchyReadout').textContent =
       `Ядро: v${engine.engineVersion} (${engine.renderer.hdrSupported ? 'HDR RGBA16F' : 'RGBA8'}) | Карта: ${MAP_NAMES[engine.worldMap.currentMap]}\n` +
       `Материал: ${MATERIAL_PRESETS[engine.heroMatIndex]?.name} | Прозрачность: ${(engine.hero.material.transmission ?? 0).toFixed(2)}\n` +
-      `Физ. движок: ${engine.physics.fluxPhysEnabled ? 'FluxPhys™' : 'Classic v2.1'} (${p.physicsMs.toFixed(2)} мс) | Удар: ${engine.physics.lastImpactJoules.toFixed(1)} Дж\n` +
+      `Физ. движок: ${engine.physics.fluxPhysEnabled ? 'FluxPhys™' : 'Classic v2.1'} (${physicsLabel}) | Удар: ${engine.physics.lastImpactJoules.toFixed(1)} Дж\n` +
       `Тел: ${engine.getDynamicSpawnCount() + 1} | Частиц VFX: ${engine.effectsLibrary.activeParticleCount} | Трафик: ${engine.trafficManager.actors.length}\n` +
       `FBO: ${p.renderW}×${p.renderH} → ${canvas.width}×${canvas.height} | Draw Calls: ${p.drawCalls} | Треуг.: ${p.triangles.toLocaleString('ru-RU')}`;
   }

@@ -171,6 +171,7 @@ public final class AstraShaders {
         "\n" +
         "uniform sampler2D u_AlbedoMap;\n" +
         "uniform int u_UseAlbedoMap;\n" +
+        "uniform int u_ProjectGltfMaterial;\n" +
         "uniform float u_TexDetailScale;\n" +
         "uniform float u_TexEmissiveBoost;\n" +
         "\n" +
@@ -365,6 +366,7 @@ public final class AstraShaders {
         "}\n" +
         "void main() {\n" +
         "    vec3 geomN = normalize(v_WorldNormal);\n" +
+        "    if (u_ProjectGltfMaterial == 1 && !gl_FrontFacing) geomN = -geomN;\n" +
         "    vec3 N = geomN;\n" +
         "    vec3 V = normalize(u_CamPos - v_WorldPos);\n" +
         "    vec3 L = normalize(u_SunDir);\n" +
@@ -391,6 +393,11 @@ public final class AstraShaders {
         "        }\n" +
         "    }\n" +
         "\n" +
+        "    if (u_UseAlbedoMap == 2) {\n" +
+        "        vec3 s = texture(u_AlbedoMap, v_UV).rgb;\n" +
+        "        vec3 linear = mix(s / 12.92, pow((s + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), s));\n" +
+        "        baseColor *= linear;\n" +
+        "    }\n" +
         "    if (u_PatternType == 1) {\n" +
         "        // Photorealistic Architectural Honed Concrete / Travertine Plaza (2m Slabs + 3D Expansion Joints)\n" +
         "        float radial = length(v_WorldPos.xz);\n" +

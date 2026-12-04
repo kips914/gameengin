@@ -7,7 +7,7 @@ import {CUSTOM_MODEL_MESH_TYPE} from '../engine/web/renderer/webgl2Renderer.js';
 const src='v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3';
 const asset={id:'mesh',name:'triangle',format:'obj',source:src};
 const p=new SceneProject();p.addObjAsset(asset,createObject('one'));
-assert.equal(p.data.version,4);assert.equal(p.getObject('one').assetId,'mesh');
+assert.equal(p.data.version,6);assert.equal(p.getObject('one').assetId,'mesh');
 const loaded=SceneProject.fromJSON(p.serialize());assert.deepEqual(loaded.data,p.data);
 loaded.duplicate('one','two');assert.equal(loaded.data.assets.length,1);
 loaded.remove('one');assert.equal(loaded.data.assets.length,1,'shared asset stays');
@@ -21,7 +21,7 @@ assert.throws(()=>new SceneProject({...p.data,assets:[]}),/не найден/);
 assert.throws(()=>new SceneProject({...p.data,version:2}),/v3/);
 for (const version of [1,2]) {
  const old={...newProject(),version,objects:[createObject('legacy')]};
- assert.equal(new SceneProject(old).data.version,4);
+ assert.equal(new SceneProject(old).data.version,6);
 }
 let created=0;const destroyed=[];
 const cache=new ProjectMeshCache(data=>({id:++created,triangles:data.triangleCount}),mesh=>destroyed.push(mesh.id));

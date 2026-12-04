@@ -1,0 +1,17 @@
+{
+  "format": "AstraForgeScene",
+  "version": 5,
+  "name": "Model sphere proxy physics",
+  "environment": {"map": 0, "sunAzimuth": 42, "sunElevation": 52},
+  "assets": [
+    {"id":"mesh", "name":"Пирамида", "format":"obj", "source":"v -1 -1 -1\nv 1 -1 -1\nv 1 -1 1\nv -1 -1 1\nv 0 1 0\nf 1 4 3 2\nf 1 2 5\nf 2 3 5\nf 3 4 5\nf 4 1 5"}
+  ],
+  "objects": [
+    {"id":"falling", "name":"Падающая модель", "shape":0, "assetId":"mesh", "material":4,
+     "position":[0,4,0], "rotation":[0,25,0], "scale":[1,1,1], "visible":true, "parentId":null,
+     "components":[{"type":"RigidBody", "mode":"dynamic", "mass":1, "restitution":0.3, "friction":0.5}]},
+    {"id":"obstacle", "name":"Неподвижная модель", "shape":0, "assetId":"mesh", "material":6,
+     "position":[2,0,0], "rotation":[0,0,0], "scale":[1,1,1], "visible":true, "parentId":null,
+     "components":[{"type":"RigidBody", "mode":"static", "mass":1, "restitution":0, "friction":0.5}]}
+  ]
+}

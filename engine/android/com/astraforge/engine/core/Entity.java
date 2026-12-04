@@ -1,6 +1,8 @@
 package com.astraforge.engine.core;
 
 import com.astraforge.engine.graphics.Material;
+import com.astraforge.engine.graphics.Mesh;
+import com.astraforge.engine.graphics.ProjectTexture;
 import com.astraforge.engine.graphics.MeshFactory;
 import com.astraforge.engine.math.Mat4;
 import com.astraforge.engine.math.Quat;
@@ -15,6 +17,10 @@ public final class Entity {
     public String name;
     public int meshType = MeshFactory.MESH_CUBE;
     public Material material;
+    public Mesh projectMesh; // shared immutable project geometry, if any
+    public boolean projectPrimitive=false; // same culling semantics as a built-in primitive
+    public ProjectTexture projectTexture;
+    public boolean projectGltfMaterial=false, projectDoubleSided=false;
     public RigidBody rigidBody;
 
     public final Vec3 position = new Vec3();
@@ -22,6 +28,8 @@ public final class Entity {
     public final Vec3 scale = new Vec3(1f, 1f, 1f);
     public final Mat4 modelMatrix = new Mat4();
 
+    private boolean staticProjectMatrix = false;
+    private float projectBoundingRadius = 0f;
     public boolean visible = true;
     public boolean isFloor = false;
     public boolean isSatellite = false;
@@ -49,11 +57,24 @@ public final class Entity {
         }
     }
 
+    /** Installs a baked world transform including parent rotation, scale and shear. */
+    public void setStaticProjectMatrix(float[] matrix) {
+        if (matrix == null || matrix.length != 16) throw new IllegalArgumentException("Expected a 4x4 matrix");
+        System.arraycopy(matrix, 0, modelMatrix.m, 0, 16);
+        position.set(matrix[12], matrix[13], matrix[14]);
+        // Frobenius norm is conservative for non-uniform scale and shear.
+        double sum=0;
+        for (int c=0;c<3;c++) for (int r=0;r<3;r++) sum += (double)matrix[c*4+r]*matrix[c*4+r];
+        projectBoundingRadius=(float)(1.1 * Math.sqrt(sum));
+        staticProjectMatrix=true;
+    }
+
     public void updateModelMatrix() {
-        modelMatrix.setTRS(position, rotation, scale);
+        if (!staticProjectMatrix) modelMatrix.setTRS(position, rotation, scale);
     }
 
     public float getBoundingRadius() {
+        if (staticProjectMatrix) return projectBoundingRadius;
         if (rigidBody != null) return rigidBody.boundingRadius;
         float maxScale = Math.max(scale.x, Math.max(scale.y, scale.z));
         if (meshType == MeshFactory.MESH_CUSTOM_MODEL) return 0.95f * maxScale;

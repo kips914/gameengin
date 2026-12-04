@@ -1,6 +1,11 @@
 package com.astraforge.engine.sandbox;
 
 import android.content.Context;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import android.app.Activity;
+import android.widget.Toast;
+import android.util.Log;
 import android.opengl.GLSurfaceView;
 import android.view.GestureDetector;
 import android.view.MotionEvent;
@@ -8,6 +13,7 @@ import android.view.ScaleGestureDetector;
 import com.astraforge.engine.core.AstraEngine;
 import com.astraforge.engine.core.AstraProjectBootstrap;
 import com.astraforge.engine.core.Entity;
+import com.astraforge.engine.core.ProjectThreadRelease;
 import com.astraforge.engine.math.Vec3;
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
@@ -25,9 +31,13 @@ public final class AstraGLSurfaceView extends GLSurfaceView implements GLSurface
     private float prevTouchX = 0f;
     private float prevTouchY = 0f;
     private boolean isPinching = false;
+    private boolean scriptFailure = false;
+    // UI-thread state: after onPause returns, queued GL-thread cleanup is complete.
+    private boolean scriptsPaused = false;
 
     public AstraGLSurfaceView(Context context) {
         super(context);
+        engine.projectAssetContext=context.getApplicationContext();
         AstraProjectBootstrap.apply(engine);
         this.density = context.getResources().getDisplayMetrics().density;
 
@@ -97,6 +107,7 @@ public final class AstraGLSurfaceView extends GLSurfaceView implements GLSurface
 
     public void onSurfaceCreated(GL10 gl, EGLConfig config) {
         engine.renderer.onSurfaceCreated(engine);
+        engine.onGraphicsContextCreated();
     }
 
     public void onSurfaceChanged(GL10 gl, int width, int height) {
@@ -104,6 +115,52 @@ public final class AstraGLSurfaceView extends GLSurfaceView implements GLSurface
     }
 
     public void onDrawFrame(GL10 gl) {
-        engine.stepAndRender();
+        if(scriptFailure)return;
+        try {
+            engine.startProjectScriptScene();
+            engine.stepAndRender();
+            final int disabled=engine.newlyDisabledProjectScripts();
+            if(disabled>0) {
+                final String warning=engine.lastDisabledProjectScriptMessage()+(disabled>1 ? " (and "+(disabled-1)+" more)" : "");
+                post(new Runnable(){public void run(){Toast.makeText(getContext(),warning,Toast.LENGTH_LONG).show();}});
+            }
+        } catch(final RuntimeException ex) {scriptError(ex);}
+        catch(final LinkageError ex) {scriptError(ex);}
+    }
+    private void scriptError(final Throwable ex) {
+        scriptFailure=true;
+        try {engine.stopProjectScriptScene();} catch(RuntimeException ignored) {}
+        post(new Runnable(){public void run(){
+            new AlertDialog.Builder(getContext()).setTitle("AstraForge scene error")
+                .setMessage("Scene runtime failed: "+String.valueOf(ex.getMessage()))
+                .setCancelable(false).setPositiveButton("Close",new DialogInterface.OnClickListener(){
+                    public void onClick(DialogInterface dialog,int which) {if(getContext() instanceof Activity)((Activity)getContext()).finish();}
+                }).show();
+        }});
+    }
+    @Override public void onResume() {
+        scriptsPaused=false;
+        super.onResume();
+    }
+    @Override public void onPause() {
+        // GLSurfaceView processes queued events before acknowledging pause. The
+        // VM must be destroyed on its owner thread before it may be replaced.
+        queueEvent(new Runnable(){public void run(){engine.stopProjectScriptScene();}});
+        super.onPause();scriptsPaused=true;
+    }
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();scriptsPaused=false;
+    }
+    @Override protected void onDetachedFromWindow() {
+        // A host may remove the view without first pausing its Activity. Queue
+        // cleanup and wait before GLSurfaceView tells its GL thread to exit.
+        if(AstraProjectBootstrap.scriptsPresent() && !scriptsPaused) {
+            try {
+                ProjectThreadRelease.close(new ProjectThreadRelease.Dispatcher(){
+                    public void post(Runnable task){queueEvent(task);}
+                },new Runnable(){public void run(){engine.stopProjectScriptScene();}},2000);
+            } catch(RuntimeException ex) {Log.e("AstraForge", "Cannot release script scene before GL thread exit",ex);}
+        }
+        super.onDetachedFromWindow();scriptsPaused=true;
     }
 }

@@ -1,0 +1,44 @@
+<!doctype html><meta charset="utf-8"><title>Android shader compile test</title><pre id="result">running</pre><canvas id="c" width="8" height="8"></canvas><script type="module">
+try {
+  const pc=new URLSearchParams(location.search).get('target')==='pc';
+  const path=pc?'../pc-benchmark/bench_shaders.hpp':'../engine/android/com/astraforge/engine/graphics/AstraShaders.java';
+  const text=await (await fetch(path)).text();
+  function read(name) {
+    if(pc) {
+      const match=text.match(new RegExp('static const char\\* '+name+' = R"GLSL\\(([\\s\\S]*?)\\)GLSL";'));
+      if(!match)throw Error('Missing PC shader '+name);
+      return match[1].replace('#version 330 core','#version 300 es\nprecision highp float;\nprecision highp int;');
+    }
+    const tail=text.split('public static final String '+name+' =')[1];if(!tail)throw Error('Missing '+name);
+    // Java shader constants contain escaped GLSL strings and end with a semicolon
+    // on the line after the final string literal.
+    const end=tail.indexOf('\n\n    public static final String');
+    const block=end<0?tail:tail.slice(0,end);
+    return Array.from(block.matchAll(/"((?:\\.|[^"\\])*)"/g),m=>JSON.parse('"'+m[1]+'"')).join('');
+  }
+  const gl=document.querySelector('#c').getContext('webgl2');if(!gl)throw Error('WebGL2 unavailable');
+  function shader(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));return s;}
+  const vs=shader(gl.VERTEX_SHADER,read('PBR_LITERAY_VERT')),fs=shader(gl.FRAGMENT_SHADER,read('PBR_LITERAY_FRAG'));
+  const p=gl.createProgram();gl.attachShader(p,vs);gl.attachShader(p,fs);gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));
+  if(!gl.getUniformLocation(p,'u_ProjectGltfMaterial')||!gl.getUniformLocation(p,'u_UseAlbedoMap'))throw Error('glTF uniforms missing');
+  gl.useProgram(p);
+  const loc=n=>gl.getUniformLocation(p,n), f=(n,v)=>gl.uniform1f(loc(n),v), i=(n,v)=>gl.uniform1i(loc(n),v),v3=(n,x,y,z)=>gl.uniform3f(loc(n),x,y,z);
+  const identity=new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]);
+  gl.uniformMatrix4fv(loc('u_MVP'),false,identity);gl.uniformMatrix4fv(loc('u_VP'),false,identity);gl.uniformMatrix4fv(loc('u_Model'),false,identity);
+  v3('u_CamPos',0,0,5);v3('u_SunDir',0,0,1);v3('u_Albedo',1,1,1);f('u_Roughness',.8);f('u_Metallic',0);f('u_IOR',1.5);f('u_FloorY',-10);i('u_UseAlbedoMap',2);i('u_ProjectGltfMaterial',1);i('u_AlbedoMap',0);
+  const data=new Float32Array([-1,-1,0,0,0,1,0,0, 3,-1,0,0,0,1,1,0, -1,3,0,0,0,1,0,1]);
+  const vao=gl.createVertexArray(),vbo=gl.createBuffer();gl.bindVertexArray(vao);gl.bindBuffer(gl.ARRAY_BUFFER,vbo);gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW);
+  for(const [location,size,offset] of [[0,3,0],[1,3,12],[2,2,24]]){gl.enableVertexAttribArray(location);gl.vertexAttribPointer(location,size,gl.FLOAT,false,32,offset);}
+  const tex=gl.createTexture();gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tex);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+  function render(rgb){gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([...rgb,255]));gl.drawArrays(gl.TRIANGLES,0,3);const out=new Uint8Array(4);gl.readPixels(4,4,1,1,gl.RGBA,gl.UNSIGNED_BYTE,out);return out;}
+  const red=render([255,0,0]),green=render([0,255,0]);if(red[0]<=green[0]||green[1]<=red[1])throw Error('base color texture not reflected in pixels: '+red+' / '+green);
+  // Both native shaders must actually respond to the brushed and ceramic
+  // project preset patterns, not merely accept their numeric identifiers.
+  i('u_UseAlbedoMap',0);i('u_ProjectGltfMaterial',0);v3('u_Albedo',.16,.48,.86);f('u_Metallic',0);f('u_Roughness',.8);
+  i('u_PatternType',0);const plain=render([255,255,255]);
+  i('u_PatternType',3);const brushed=render([255,255,255]);
+  i('u_PatternType',10);const ceramic=render([255,255,255]);
+  if(plain.every((v,j)=>v===brushed[j]) || plain.every((v,j)=>v===ceramic[j]))throw Error('preset pattern did not affect shader pixels: '+plain+' / '+brushed+' / '+ceramic);
+  document.querySelector('#result').textContent='PASS: '+(pc?'PC GLSL translated to ES':'Android GLSL ES')+' linked; glTF textures and preset patterns affect pixels';
+} catch(e) {document.querySelector('#result').textContent='FAIL: '+e.message;}
+</script>

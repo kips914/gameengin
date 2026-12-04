@@ -1,6 +1,10 @@
 package com.astraforge.engine.sandbox;
 
+import android.app.AlertDialog;
 import android.content.Context;
+import android.content.ClipboardManager;
+import android.content.ClipData;
+import android.content.DialogInterface;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -19,6 +23,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import android.widget.Toast;
 import com.astraforge.engine.core.AstraEngine;
 import com.astraforge.engine.graphics.EffectsLibrary;
 import com.astraforge.engine.graphics.HighResTextureManager;
@@ -28,6 +33,8 @@ import com.astraforge.engine.graphics.MeshFactory;
 import com.astraforge.engine.math.Vec3;
 import com.astraforge.engine.physics.RigidBody;
 import com.astraforge.engine.tech.AstraSRTech;
+import com.astraforge.engine.tools.EngineProfiler;
+import com.astraforge.engine.tools.ProfilerReport;
 import com.astraforge.engine.tools.ModelAssetLoader;
 import com.astraforge.engine.tools.TouchOrbitController;
 import com.astraforge.engine.world.WorldMapManager;
@@ -281,9 +288,13 @@ public final class AstraTestSandboxView extends FrameLayout {
         fpsBadgeText.setPadding(dp(7), dp(4), dp(7), dp(4));
         fpsBadgeText.setBackground(makeRoundedBg(Color.argb(195, 6, 46, 38), Color.argb(150, 52, 211, 153), dp(8)));
         row1.addView(fpsBadgeText);
+        fpsBadgeText.setContentDescription("Открыть снимок профайлера");
+        fpsBadgeText.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { showProfilerSnapshot(); }
+        });
 
         telemetryDetailsText = new TextView(ctx);
-        telemetryDetailsText.setText("DLSS 1.5 | -64% GPU | Студия");
+        telemetryDetailsText.setText("Профайлер: нажмите FPS");
         telemetryDetailsText.setSingleLine(true);
         telemetryDetailsText.setMaxLines(1);
         telemetryDetailsText.setEllipsize(TextUtils.TruncateAt.END);
@@ -1694,33 +1705,43 @@ public final class AstraTestSandboxView extends FrameLayout {
         return Material.createByPresetIndex(idx);
     }
 
+    private void showProfilerSnapshot() {
+        EngineProfiler.Snapshot p = glView.engine.profiler.snapshot();
+        String cpu=p.threadCpuMs>=0 ? String.format(Locale.US,"%.2f мс",p.threadCpuMs) : "н/д";
+        String wall=p.workWallMs>=0 ? String.format(Locale.US,"%.2f мс",p.workWallMs) : "н/д";
+        String physics=p.physicsWallMs>=0 ? String.format(Locale.US,"%.2f мс",p.physicsWallMs) : "н/д";
+        String javaHeap=p.javaHeapUsedBytes>=0 ? String.format(Locale.US,"%.1f МиБ",p.javaHeapUsedBytes/1048576.0) : "н/д";
+        String nativeHeap=p.nativeHeapAllocatedBytes>=0 ? String.format(Locale.US,"%.1f МиБ",p.nativeHeapAllocatedBytes/1048576.0) : "н/д";
+        String pss=p.processPssBytes>=0 ? String.format(Locale.US,"%.1f МиБ",p.processPssBytes/1048576.0) : "н/д";
+        String gpu=p.gpuRenderMs>=0 ? String.format(Locale.US,"%.2f мс",p.gpuRenderMs) : "н/д";
+        String fps=p.hasFrameSamples ? String.format(Locale.US,"%.0f FPS (%.2f мс между кадрами)",p.fps,p.frameMs) : "н/д";
+        String message=String.format(Locale.US,
+            "Последний опубликованный кадр\nКадры: %s\nCPU GL-потока: %s\nВремя работы кадра (включая ожидание): %s\nФизика, прошедшее время: %s\nПамять процесса PSS: %s\nJava heap: %s\nNative heap: %s\nGPU рендер (асинхронно): %s\nDraw calls: %d  ·  Треугольники: %d\nPSS и heap не являются видеопамятью; показатели могут запаздывать.",
+            fps,cpu,wall,physics,pss,javaHeap,nativeHeap,gpu,p.drawCalls,p.activeTriangles);
+        final String json=ProfilerReport.toJson(p);
+        new AlertDialog.Builder(getContext()).setTitle("Профайлер").setMessage(message)
+            .setNeutralButton("Копировать JSON",new DialogInterface.OnClickListener(){public void onClick(DialogInterface dialog,int which){
+                try {
+                    ClipboardManager clipboard=(ClipboardManager)getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+                    if(clipboard==null)throw new IllegalStateException("Clipboard unavailable");
+                    clipboard.setPrimaryClip(ClipData.newPlainText("AstraForge profiler",json));
+                    Toast.makeText(getContext(),"Снимок профайлера скопирован",Toast.LENGTH_SHORT).show();
+                } catch(RuntimeException ex) {Toast.makeText(getContext(),"Не удалось скопировать снимок",Toast.LENGTH_SHORT).show();}
+            }})
+            .setPositiveButton("Закрыть",null).show();
+    }
+
     private void updateTelemetryHud() {
-        boolean isV3 = glView.engine.isVersion3();
-        float fps = glView.engine.profiler.currentFps;
-        float effFps = fps;
-        float ms = glView.engine.profiler.avgFrameTimeMs;
-        float savedGpu = glView.engine.hyperOptTech.getSavedPixelPercent();
-        int culled = glView.engine.hyperOptTech.culledObjects;
-        String mapName = WorldMapManager.MAP_NAMES[glView.engine.worldMap.currentMap];
-
-        fpsBadgeText.setText(String.format(Locale.US, "%.0f FPS", fps));
-
-        if (effFps >= 50f) {
-            fpsBadgeText.setTextColor(Color.rgb(52, 211, 153));
-        } else if (effFps >= 30f) {
-            fpsBadgeText.setTextColor(Color.rgb(251, 191, 36));
-        } else {
-            fpsBadgeText.setTextColor(Color.rgb(248, 113, 113));
-        }
-
-        String dlssTag = !isV3 ? "v2.1"
-            : (glView.engine.astraSRTech.isDlss15() ? "DLSS 1.5" : "DLSS 2.0");
-
-        telemetryDetailsText.setText(String.format(
-            Locale.US,
-            "%s | %.1fмс | -%.0f%% GPU | %s",
-            dlssTag, ms, savedGpu, mapName
-        ));
+        EngineProfiler.Snapshot p=glView.engine.profiler.snapshot();
+        float fps=p.fps;
+        fpsBadgeText.setText(p.hasFrameSamples ? String.format(Locale.US, "%.0f FPS", fps) : "FPS н/д");
+        if (!p.hasFrameSamples) fpsBadgeText.setTextColor(Color.rgb(203, 213, 225));
+        else if (fps >= 50f) fpsBadgeText.setTextColor(Color.rgb(52, 211, 153));
+        else if (fps >= 30f) fpsBadgeText.setTextColor(Color.rgb(251, 191, 36));
+        else fpsBadgeText.setTextColor(Color.rgb(248, 113, 113));
+        telemetryDetailsText.setText(String.format(Locale.US,"CPU %s | физика %s | нажмите FPS",
+            p.threadCpuMs >= 0 ? String.format(Locale.US,"%.2f мс",p.threadCpuMs) : "н/д",
+            p.physicsWallMs >= 0 ? String.format(Locale.US,"%.2f мс",p.physicsWallMs) : "н/д"));
     }
 
     private void selectTab(int index) {

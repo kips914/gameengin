@@ -21,7 +21,7 @@ const copy=api.getObject('first');copy.position[0]=99;assert.equal(api.getObject
 api.duplicate('first','second');assert.equal(api.listObjects().length,2);api.clear();assert.equal(api.listObjects().length,0);api.undo();assert.equal(api.listObjects().length,2);
 // V1 files migrate without dropping data; V2 rejects cyclic hierarchies and unsupported physics transforms.
 const legacy={...newProject(),version:1,objects:[{id:'old',name:'Старый',shape:0,material:1,position:[0,0,0],rotation:[0,0,0],scale:[1,1,1],visible:true}]};
-const migrated=new SceneProject(legacy);assert.equal(migrated.data.version,4);assert.deepEqual(migrated.getObject('old').components,[]);
+const migrated=new SceneProject(legacy);assert.equal(migrated.data.version,6);assert.deepEqual(migrated.getObject('old').components,[]);
 const tree=new SceneProject();tree.add(createObject('parent'));tree.add(createObject('child'));tree.setParent('child','parent');
 assert.throws(()=>tree.setParent('parent','child'),/Цикл/); assert.equal(tree.getObject('parent').parentId,null);
 assert.throws(()=>tree.setParent('child','missing'),/родитель|Родитель/);

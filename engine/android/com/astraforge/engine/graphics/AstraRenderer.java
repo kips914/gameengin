@@ -57,6 +57,8 @@ public final class AstraRenderer {
 
     public int lastDrawCalls = 0;
     public int lastTriangles = 0;
+    // Actual quantized FBO size used by the most recent render.
+    public int lastRenderWidth = 0, lastRenderHeight = 0;
 
     private final Mat4 mvpMatrix = new Mat4();
     private final Mat4 identityModel = new Mat4();
@@ -205,6 +207,10 @@ public final class AstraRenderer {
             }
         }
         if (customHeroMesh != null) customHeroMesh.markContextLost();
+        for (Entity e : engine.scene.entities) {
+            if (e.projectMesh != null) e.projectMesh.markContextLost();
+            if (e.projectTexture != null) e.projectTexture.markContextLost();
+        }
         if (waterGridHigh != null) waterGridHigh.markContextLost();
         if (waterGridEco != null) waterGridEco.markContextLost();
 
@@ -232,6 +238,7 @@ public final class AstraRenderer {
     }
 
     private Mesh resolveEntityMesh(Entity e, int lod) {
+        if (e.projectMesh != null) return e.projectMesh;
         if (e.meshType == MeshFactory.MESH_CUSTOM_MODEL && customHeroMesh != null) {
             return customHeroMesh;
         }
@@ -257,6 +264,7 @@ public final class AstraRenderer {
         sceneFboB.ensureSize(reqW, reqH);
         int fboW = sceneFboA.width;
         int fboH = sceneFboA.height;
+        lastRenderWidth=fboW;lastRenderHeight=fboH;
         if (prevFboW != fboW || prevFboH != fboH) {
             hasHistory = false;
         }
@@ -301,6 +309,7 @@ public final class AstraRenderer {
         engine.textureManager.ensureReadyAndBind(1, fullscreenVaoId, isV3);
         pbrShader.setInt("u_AlbedoMap", 1);
         pbrShader.setInt("u_UseAlbedoMap", 0);
+        pbrShader.setInt("u_ProjectGltfMaterial", 0);
         pbrShader.setFloat("u_TexDetailScale", engine.textureManager.getDetailScale());
         pbrShader.setFloat("u_TexEmissiveBoost", texActive ? engine.textureManager.getActiveEmissiveBoost() : 0f);
 
@@ -346,9 +355,12 @@ public final class AstraRenderer {
             } else {
                 pbrShader.setFloat("u_AnimWaveAmp", 0f);
             }
-            pbrShader.setInt("u_UseAlbedoMap", (isHero && texActive) ? 1 : 0);
-
-            if (e.meshType == MeshFactory.MESH_CUSTOM_MODEL) GLES30.glDisable(GLES30.GL_CULL_FACE);
+            if (e.projectTexture != null) e.projectTexture.bind(GLES30.GL_TEXTURE1);
+            else if (isHero && texActive) engine.textureManager.ensureReadyAndBind(1, fullscreenVaoId, isV3);
+            pbrShader.setInt("u_UseAlbedoMap", e.projectTexture != null ? 2 : ((isHero && texActive) ? 1 : 0));
+            pbrShader.setInt("u_ProjectGltfMaterial", e.projectGltfMaterial ? 1 : 0);
+            boolean twoSided=((e.projectMesh != null && !e.projectPrimitive) || e.meshType == MeshFactory.MESH_CUSTOM_MODEL) && (!e.projectGltfMaterial || e.projectDoubleSided);
+            if (twoSided) GLES30.glDisable(GLES30.GL_CULL_FACE);
 
             int lod = e.isSatellite ? Math.min(2, baseLod + 1) : baseLod;
             Mesh mesh = resolveEntityMesh(e, lod);
@@ -362,9 +374,10 @@ public final class AstraRenderer {
                 lastDrawCalls++;
                 lastTriangles += mesh.triangleCount;
             }
-            if (e.meshType == MeshFactory.MESH_CUSTOM_MODEL) GLES30.glEnable(GLES30.GL_CULL_FACE);
+            if (twoSided) GLES30.glEnable(GLES30.GL_CULL_FACE);
         }
 
+        pbrShader.setInt("u_ProjectGltfMaterial", 0);
         pbrShader.setFloat("u_AnimWaveAmp", 0f);
         pbrShader.setInt("u_UseAlbedoMap", 0);
 
@@ -553,6 +566,7 @@ public final class AstraRenderer {
 
         // 5. TRUE SEE-THROUGH OPTICAL GLASS PASS (Lazy VRAM Backdrop Snapshot + Lens Dispersion!)
         if (!glassQueue.isEmpty()) {
+            GlassRenderQueue.sort(glassQueue,engine.camera.position);
             ensureBackdropTex(fboW, fboH, currFbo.internalFormat);
             GLES30.glActiveTexture(GLES30.GL_TEXTURE2);
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, backdropTexId);
@@ -564,6 +578,13 @@ public final class AstraRenderer {
             pbrShader.setInt("u_UseBackdropRefraction", 1);
 
             for (int i = 0; i < glassQueue.size(); i++) {
+                // Match Web: at most four snapshots, so nearer glass can refract
+                // already drawn farther layers without unbounded copy overhead.
+                if (i > 0 && i < 4) {
+                    GLES30.glActiveTexture(GLES30.GL_TEXTURE2);
+                    GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, backdropTexId);
+                    GLES30.glCopyTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, 0, 0, fboW, fboH);
+                }
                 Entity e = glassQueue.get(i);
                 boolean isHero = (e == engine.heroEntity);
                 if (isHero && isV3) {
@@ -572,9 +593,10 @@ public final class AstraRenderer {
                 } else {
                     pbrShader.setFloat("u_AnimWaveAmp", 0f);
                 }
+                if (isHero && texActive) engine.textureManager.ensureReadyAndBind(1, fullscreenVaoId, isV3);
                 pbrShader.setInt("u_UseAlbedoMap", (isHero && texActive) ? 1 : 0);
 
-                if (e.meshType == MeshFactory.MESH_CUSTOM_MODEL) GLES30.glDisable(GLES30.GL_CULL_FACE);
+                if ((e.projectMesh != null && !e.projectPrimitive) || e.meshType == MeshFactory.MESH_CUSTOM_MODEL) GLES30.glDisable(GLES30.GL_CULL_FACE);
 
                 int lod = e.isDynamicSpawn ? spawnLod : baseLod;
                 Mesh mesh = resolveEntityMesh(e, lod);
@@ -588,7 +610,7 @@ public final class AstraRenderer {
                     lastDrawCalls++;
                     lastTriangles += mesh.triangleCount;
                 }
-                if (e.meshType == MeshFactory.MESH_CUSTOM_MODEL) GLES30.glEnable(GLES30.GL_CULL_FACE);
+                if ((e.projectMesh != null && !e.projectPrimitive) || e.meshType == MeshFactory.MESH_CUSTOM_MODEL) GLES30.glEnable(GLES30.GL_CULL_FACE);
             }
             pbrShader.setInt("u_UseBackdropRefraction", 0);
             GLES30.glBindVertexArray(0);

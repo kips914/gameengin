@@ -1,0 +1,3 @@
+import {mkdtempSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join,resolve} from 'node:path';import {execFileSync} from 'node:child_process';
+const tmp=mkdtempSync(join(tmpdir(),'af-sphere-world-'));
+try{const exe=join(tmp,'test');execFileSync('g++',['-std=c++17','-Wall','-Wextra','-Werror','-pedantic','-I',resolve('.'),resolve('tests/native_sphere_world.cpp'),'-o',exe],{stdio:'inherit'});execFileSync(exe,[],{stdio:'inherit'});console.log('Experimental sphere dynamics: impulses, friction, mesh and box floors, atomic errors OK');}finally{rmSync(tmp,{recursive:true,force:true})}

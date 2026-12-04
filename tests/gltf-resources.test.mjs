@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import {selectedGltfResources} from '../engine/web/editor/gltfResources.js';
+const file=(name,path,bytes=[1,2])=>({name,webkitRelativePath:path,arrayBuffer:async()=>Uint8Array.from(bytes).buffer});
+const root=file('model.gltf','folder/models/model.gltf');
+const bin=file('mesh.bin','folder/models/data/mesh.bin');const tex=file('test img.png','folder/textures/test img.png');
+const map=await selectedGltfResources([root,bin,tex],root);
+assert.deepEqual([...map.get('data/mesh.bin')],[1,2]);assert.deepEqual([...map.get('../textures/test%20img.png')],[1,2]);
+const first=file('test img.png','folder/models/test img.png'),second=file('test%20img.png','folder/models/test%20img.png');
+await assert.rejects(()=>selectedGltfResources([root,first,second],root),/Неоднозначные/);
+await assert.rejects(()=>selectedGltfResources([root,file('x','folder/../x')],root),/Некорректный путь/);
+console.log('glTF resources: selected folder paths, URI encoding and collisions OK');

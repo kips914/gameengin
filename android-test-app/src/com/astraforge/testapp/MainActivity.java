@@ -1,6 +1,9 @@
 package com.astraforge.testapp;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import com.astraforge.engine.core.AstraProjectBootstrap;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
@@ -19,12 +22,26 @@ import java.io.InputStream;
 public final class MainActivity extends Activity {
     private static final int REQ_PICK_3D_MODEL = 4031;
     private AstraTestSandboxView sandboxView;
+    private boolean resumed;
 
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
+        if(AstraProjectBootstrap.scriptsPresent()) {
+            new AlertDialog.Builder(this).setTitle("AstraForge script warning")
+                .setMessage("This scene contains JavaScript. It is not an OS security sandbox. Run only code you trust. Continue?")
+                .setCancelable(false).setPositiveButton("Run",new DialogInterface.OnClickListener(){
+                    public void onClick(DialogInterface dialog,int which) {openSandbox();}
+                }).setNegativeButton("Cancel",new DialogInterface.OnClickListener(){
+                    public void onClick(DialogInterface dialog,int which) {finish();}
+                }).show();
+        } else openSandbox();
+    }
+
+    private void openSandbox() {
+        if(isFinishing() || sandboxView!=null)return;
         sandboxView = new AstraTestSandboxView(this);
         sandboxView.filePickerListener = new AstraTestSandboxView.ExternalFilePickerListener() {
             public void onRequestPick3DModelFile() {
@@ -37,6 +54,7 @@ public final class MainActivity extends Activity {
             }
         };
         setContentView(sandboxView);
+        if(resumed)sandboxView.onResume();
     }
 
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
@@ -84,10 +102,12 @@ public final class MainActivity extends Activity {
 
     protected void onResume() {
         super.onResume();
+        resumed=true;
         if (sandboxView != null) sandboxView.onResume();
     }
 
     protected void onPause() {
+        resumed=false;
         if (sandboxView != null) sandboxView.onPause();
         super.onPause();
     }

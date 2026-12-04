@@ -31,10 +31,13 @@ export function resolveWorldTransforms(data) {
 /** Replace editor-owned entities and bodies. The authoring scene is never mutated. */
 export function applyProjectToEngine(engine, data, {simulate=false} = {}) {
   const project=validateProject(data), transforms=resolveWorldTransforms(project);
+  if (simulate && project.objects.some(o=>o.components.some(c=>c.type==='Script'))) throw Error('Web-предпросмотр скриптов не поддерживается; скрипты не исполняются в браузере');
   if (simulate && !engine.physics) throw Error('Физический мир недоступен');
   if (project.assets.length && !engine.renderer.projectMeshes) throw Error('Ресурсы моделей недоступны в рендерере');
-  // Upload before replacing the previous scene; a failure leaves existing meshes intact.
+  if (project.assets.some(a=>a.gltfMaterial?.texture) && !engine.renderer.projectTextures) throw Error('Текстуры моделей недоступны в рендерере');
+  // Upload before replacing the previous scene.
   if (engine.renderer.projectMeshes) engine.renderer.projectMeshes.sync(project.assets);
+  if (engine.renderer.projectTextures) engine.renderer.projectTextures.sync(project.assets);
   engine.projectAnimation=null;
   engine.entities=engine.entities.filter(e=>!e.isProjectObject);
   engine.hero.visible=false;
@@ -53,7 +56,12 @@ export function applyProjectToEngine(engine, data, {simulate=false} = {}) {
   } else if(simulate) throw Error('Физический мир недоступен');
 
   for(const o of project.objects) {
-    const e=new Entity3D(engine.nextId++,o.name,o.assetId ? CUSTOM_MODEL_MESH_TYPE : o.shape,cloneMaterial(MATERIAL_PRESETS[o.material]));
+    const asset=o.assetId ? project.assets.find(a=>a.id===o.assetId) : null;
+    const gm=asset?.gltfMaterial;
+    const material=gm ? {key:'gltf',name:'glTF',albedo:gm.baseColor.slice(),metallic:gm.metallic,roughness:gm.roughness,
+      transmission:0,ior:1.5,clearcoat:0,emissive:gm.emissive.slice(),patternType:0} : cloneMaterial(MATERIAL_PRESETS[o.material]);
+    const e=new Entity3D(engine.nextId++,o.name,o.assetId ? CUSTOM_MODEL_MESH_TYPE : o.shape,material);
+    e.projectGltfMaterial=!!gm; e.projectDoubleSided=gm?.doubleSided??true;
     const world=transforms.get(o.id), m=world.matrix.m;
     e.isProjectObject=true;e.projectId=o.id;e.projectAssetId=o.assetId;e.visible=world.visible;
     e.position.set(m[12],m[13],m[14]);
