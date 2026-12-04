@@ -25,6 +25,7 @@
 #define GL_TEXTURE1                       0x84C1
 #define GL_TEXTURE2                       0x84C2
 #define GL_CLAMP_TO_EDGE                  0x812F
+#define GL_BGR_EXT                        0x80E0
 #define GL_BGRA                           0x80E1
 #define GL_RGBA16F                        0x881A
 #define GL_R11F_G11F_B10F                 0x8C3A

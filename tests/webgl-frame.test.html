@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><title>ChronoFrame WebGL test</title>
+<canvas id="canvas" width="8" height="8"></canvas><pre id="result">running</pre>
+<script type="module">
+import {FrameInterpolation,FRAME_INTERPOLATION_VERT,FRAME_INTERPOLATION_FRAG} from '../engine/web/renderer/frameInterpolation.js';
+try {
+  const gl=document.querySelector('canvas').getContext('webgl2',{preserveDrawingBuffer:true,antialias:false});
+  if(!gl)throw Error('WebGL2 unavailable');
+  const compile=(type,source)=>{const s=gl.createShader(type);gl.shaderSource(s,source);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));return s;};
+  const program=gl.createProgram();gl.attachShader(program,compile(gl.VERTEX_SHADER,FRAME_INTERPOLATION_VERT));gl.attachShader(program,compile(gl.FRAGMENT_SHADER,FRAME_INTERPOLATION_FRAG));gl.linkProgram(program);
+  if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+  const shader={use:g=>g.useProgram(program),setInt:(g,n,v)=>g.uniform1i(g.getUniformLocation(program,n),v),setVec2:(g,n,x,y)=>g.uniform2f(g.getUniformLocation(program,n),x,y),setFloat:(g,n,v)=>g.uniform1f(g.getUniformLocation(program,n),v)};
+  const fg=new FrameInterpolation(gl,shader,gl.createVertexArray()), px=new Uint8Array(4);
+  gl.viewport(0,0,8,8);gl.clearColor(.1,.1,.1,1);gl.clear(gl.COLOR_BUFFER_BIT);fg.capture(8,8,false,0,0);
+  gl.clearColor(.2,.2,.2,1);gl.clear(gl.COLOR_BUFFER_BIT);fg.capture(8,8,true,0,0);
+  if(!fg.ready)throw Error('Missing frame history');
+  fg.present(.25);gl.readPixels(4,4,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px);const first=px[0];
+  fg.present(.75);gl.readPixels(4,4,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px);const second=px[0];
+  fg.present(1);gl.readPixels(4,4,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px);const current=px[0];
+  if(!(first>=28 && first<=36 && second>=40 && second<=49 && current>=48 && current<=54 && first<second && second<current))
+    throw Error(`Unexpected pixels: ${first}, ${second}, ${current}`);
+  if(gl.getError()!==gl.NO_ERROR)throw Error('WebGL error');
+  fg.destroy();document.querySelector('#result').textContent=`PASS: intermediate pixels ${first}, ${second}, current ${current}`;
+} catch(e) { document.querySelector('#result').textContent='FAIL: '+e.message; }
+</script>

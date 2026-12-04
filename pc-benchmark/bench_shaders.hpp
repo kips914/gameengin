@@ -52,23 +52,50 @@ float fbmClouds(vec2 p) {
 vec3 evalRichSky(vec3 rd) {
   vec3 L = normalize(u_SunDir);
   float y = clamp(rd.y, -1.0, 1.0);
-  float sunElev = clamp(L.y, 0.02, 1.0);
-  float golden = pow(1.0 - sunElev, 2.2);
-  vec3 zenith = mix(vec3(0.030, 0.098, 0.285), vec3(0.045, 0.075, 0.19), golden * 0.65);
-  vec3 horizonBase = mix(vec3(0.40, 0.58, 0.80), vec3(0.82, 0.52, 0.30), golden * 0.78);
-  vec3 nadir = vec3(0.045, 0.052, 0.068);
+  float nightFactor = clamp(-L.y * 3.5, 0.0, 1.0);
+  float sunElev = clamp(L.y, 0.0, 1.0);
+  float golden = pow(1.0 - clamp(L.y, 0.02, 1.0), 2.2) * (1.0 - nightFactor);
+
+  vec3 dayZenith = mix(vec3(0.030, 0.098, 0.285), vec3(0.045, 0.075, 0.19), golden * 0.65);
+  vec3 dayHoriz  = mix(vec3(0.40, 0.58, 0.80), vec3(0.85, 0.48, 0.24), golden * 0.85);
+  vec3 nightZenith = vec3(0.005, 0.010, 0.028);
+  vec3 nightHoriz  = vec3(0.022, 0.038, 0.078);
+
+  vec3 zenith = mix(dayZenith, nightZenith, nightFactor);
+  vec3 horizonBase = mix(dayHoriz, nightHoriz, nightFactor);
+  vec3 nadir = mix(vec3(0.045, 0.052, 0.068), vec3(0.008, 0.012, 0.022), nightFactor);
 
   vec3 col = (y >= 0.0)
     ? mix(horizonBase, zenith, pow(max(y, 0.0), 0.46))
     : mix(horizonBase * 0.48, nadir, pow(-y, 0.45));
 
+  // Crisp Night Stars + Nebula glow when sun sets!
+  if (nightFactor > 0.05 && y > 0.02) {
+    vec2 starUV = rd.xz / (y + 0.35) * 95.0;
+    vec2 cell = floor(starUV);
+    vec2 f = fract(starUV) - 0.5;
+    float rnd = hash21(cell);
+    if (rnd > 0.965) {
+      float twinkle = 0.65 + 0.35 * sin(u_Time * 4.0 + rnd * 60.0);
+      float star = exp(-dot(f, f) * 42.0) * twinkle * smoothstep(0.02, 0.25, y);
+      vec3 starCol = mix(vec3(0.75, 0.88, 1.0), vec3(1.0, 0.88, 0.72), fract(rnd * 17.3));
+      col += starCol * star * 2.2 * nightFactor;
+    }
+    // Subtle Aurora / Cyber Milky-Way ribbon
+    float aurora = sin(rd.x * 4.5 + u_Time * 0.35 + noise2(rd.xz * 3.0) * 2.5) * 0.5 + 0.5;
+    col += mix(vec3(0.02, 0.22, 0.18), vec3(0.14, 0.05, 0.26), rd.z * 0.5 + 0.5)
+         * pow(aurora, 3.0) * y * 0.35 * nightFactor;
+  }
+
+  // Physical Henyey-Greenstein Mie Solar Aureole
   float cosTheta = dot(rd, L);
   float sunAmt = max(cosTheta, 0.0);
   float g = 0.76;
   float mie = (1.0 - g * g) / (12.56637 * pow(max(0.04, 1.0 + g * g - 2.0 * g * cosTheta), 1.5));
-  vec3 sunTint = mix(vec3(1.0, 0.93, 0.84), vec3(1.0, 0.58, 0.26), golden);
-  col += sunTint * min(mie, 3.2) * 0.42 * smoothstep(-0.08, 0.15, y);
+  vec3 sunTint = mix(vec3(1.0, 0.93, 0.84), vec3(1.0, 0.54, 0.22), golden);
+  col += sunTint * min(mie, 3.2) * 0.42 * smoothstep(-0.08, 0.15, y) * (1.0 - nightFactor * 0.92);
 
+  // Self-Shadowed Volumetric Cumulus Clouds (Beer-Powder Law)
   if (y > 0.025) {
     vec2 cUV = (rd.xz / (y + 0.17)) * 0.40 + vec2(u_Time * 0.010, -u_Time * 0.007);
     float cDensity = smoothstep(0.48, 0.80, fbmClouds(cUV));
@@ -76,16 +103,23 @@ vec3 evalRichSky(vec3 rd) {
       float dSun = smoothstep(0.48, 0.80, fbmClouds(cUV + L.xz * 0.085));
       float shadowTrans = exp(-max(0.0, dSun - cDensity * 0.30) * 3.4);
       float powder = 1.0 - exp(-cDensity * 2.6) * 0.45;
-      float forwardSilver = pow(sunAmt, 8.0) * 0.75 * shadowTrans;
-      vec3 cloudShadowCol = mix(vec3(0.32, 0.41, 0.54), vec3(0.48, 0.38, 0.36), golden * 0.6);
-      vec3 cloudSunCol = sunTint * 1.34;
+      float forwardSilver = pow(sunAmt, 8.0) * 0.75 * shadowTrans * (1.0 - nightFactor);
+      vec3 cloudShadowCol = mix(mix(vec3(0.32, 0.41, 0.54), vec3(0.48, 0.36, 0.34), golden * 0.7), vec3(0.03, 0.045, 0.08), nightFactor);
+      vec3 cloudSunCol = mix(sunTint * 1.34, vec3(0.08, 0.14, 0.26), nightFactor);
       vec3 cloudLit = mix(cloudShadowCol, cloudSunCol, clamp(shadowTrans * powder * (0.35 + 0.65 * sunElev) + forwardSilver, 0.0, 1.15));
       col = mix(col, cloudLit, cDensity * smoothstep(0.025, 0.20, y) * 0.84);
     }
   }
 
-  col += sunTint * pow(sunAmt, 1400.0) * 11.5 * smoothstep(-0.02, 0.04, y);
-  col += u_FlashColorInt.rgb * min(1.0, u_FlashColorInt.w * 0.038) * (1.0 - abs(y) * 0.5);
+  // Crisp Physical Solar Disc (or Cool Full Moon at night!)
+  if (nightFactor < 0.85) {
+    col += sunTint * pow(sunAmt, 1400.0) * 11.5 * smoothstep(-0.02, 0.04, y) * (1.0 - nightFactor);
+  } else {
+    float moonAmt = max(dot(rd, normalize(vec3(-L.x, abs(L.y) + 0.35, -L.z))), 0.0);
+    col += vec3(0.75, 0.86, 1.0) * pow(moonAmt, 1800.0) * 4.5 * smoothstep(0.0, 0.06, y);
+  }
+
+  col += u_FlashColorInt.rgb * min(1.2, u_FlashColorInt.w * 0.042) * (1.0 - abs(y) * 0.5);
   return col;
 }
 
@@ -116,7 +150,7 @@ void main() {
   vec4 wp = u_Model * vec4(a_Position, 1.0);
   v_WorldPos = wp.xyz;
   v_LocalPos = a_Position;
-  v_WorldNormal = normalize(mat3(u_Model) * a_Normal);
+  v_WorldNormal = normalize(transpose(inverse(mat3(u_Model))) * a_Normal);
   v_UV = a_UV;
   vec4 clip = u_VP * wp;
   clip.xy += u_JitterOffset * clip.w;
@@ -147,10 +181,13 @@ uniform float u_DispersionStrength;
 uniform int u_PatternType;
 uniform int u_FloorPattern;
 uniform int u_CurrentEntityId;
+uniform int u_LiteRayEnabled;
+uniform int u_NanoGIEnabled;
 
 uniform int u_UseAlbedoMap;
 uniform sampler2D u_AlbedoMap;
 uniform float u_TexDetailScale;
+uniform float u_TexEmissiveBoost;
 
 uniform int u_UseBackdropRefraction;
 uniform sampler2D u_BackdropTex;
@@ -191,8 +228,25 @@ float noise2p(vec2 p) {
   );
 }
 
+float noise3(vec3 p) {
+  vec3 i = floor(p);
+  vec3 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(hash31(i), hash31(i + vec3(1,0,0)), f.x), mix(hash31(i + vec3(0,1,0)), hash31(i + vec3(1,1,0)), f.x), f.y),
+    mix(mix(hash31(i + vec3(0,0,1)), hash31(i + vec3(1,0,1)), f.x), mix(hash31(i + vec3(0,1,1)), hash31(i + vec3(1,1,1)), f.x), f.y),
+    f.z
+  );
+}
+
 vec3 evalFloorSurfaceColor(vec2 xz, int pat) {
-  if (pat == 7) {
+  if (pat == 6) {
+    float road1 = min(abs(xz.x), abs(xz.y));
+    float ringRoad = abs(length(xz) - 11.5);
+    float isStone = 1.0 - smoothstep(0.95, 1.25, min(road1, ringRoad));
+    float gv = noise2p(xz * 1.6);
+    return mix(mix(vec3(0.11, 0.36, 0.12), vec3(0.24, 0.49, 0.17), gv), vec3(0.52, 0.50, 0.46), isStone);
+  } else if (pat == 7) {
     float ax = abs(xz.x), az = abs(xz.y);
     float dX = min(ax, min(abs(ax - 10.5), abs(ax - 19.5)));
     float dZ = min(az, min(abs(az - 10.5), abs(az - 19.5)));
@@ -214,11 +268,12 @@ vec3 evalFloorSurfaceColor(vec2 xz, int pat) {
 vec3 evalEnvironment(vec3 rd, float rough) {
   vec3 L = normalize(u_SunDir);
   float y = clamp(rd.y, -1.0, 1.0);
+  float nightF = clamp(-L.y * 3.5, 0.0, 1.0);
   float sunElev = clamp(L.y, 0.02, 1.0);
-  float golden = pow(1.0 - sunElev, 2.2);
-  vec3 zenith = mix(vec3(0.030, 0.098, 0.285), vec3(0.045, 0.075, 0.19), golden * 0.65);
-  vec3 horizon = mix(vec3(0.40, 0.58, 0.80), vec3(0.82, 0.52, 0.30), golden * 0.78);
-  vec3 groundBounce = mix(vec3(0.09, 0.095, 0.11), vec3(0.22, 0.19, 0.16), sunElev);
+  float golden = pow(1.0 - sunElev, 2.2) * (1.0 - nightF);
+  vec3 zenith = mix(mix(vec3(0.030, 0.098, 0.285), vec3(0.045, 0.075, 0.19), golden * 0.65), vec3(0.008, 0.016, 0.04), nightF);
+  vec3 horizon = mix(mix(vec3(0.40, 0.58, 0.80), vec3(0.85, 0.48, 0.24), golden * 0.85), vec3(0.03, 0.05, 0.10), nightF);
+  vec3 groundBounce = mix(mix(vec3(0.09, 0.095, 0.11), vec3(0.22, 0.19, 0.16), sunElev), vec3(0.02, 0.025, 0.04), nightF);
   vec3 blurryEnv = mix(groundBounce, mix(horizon * 0.76, zenith, 0.46), y * 0.5 + 0.5);
   if (rough > 0.62) return blurryEnv;
 
@@ -226,7 +281,7 @@ vec3 evalEnvironment(vec3 rd, float rough) {
   if (y > 0.035 && rough < 0.36) {
     vec2 cUV = (rd.xz / (y + 0.17)) * 0.40 + vec2(u_Time * 0.010, -u_Time * 0.007);
     float cN = noise2p(cUV * 2.4) * 0.65 + noise2p(cUV * 5.0 + vec2(1.7)) * 0.35;
-    vec3 cCol = mix(vec3(0.45, 0.53, 0.65), vec3(1.18, 1.13, 1.06), 0.65);
+    vec3 cCol = mix(vec3(1.05, 1.02, 0.98), vec3(0.08, 0.12, 0.22), nightF);
     sharpEnv = mix(sharpEnv, cCol, smoothstep(0.50, 0.79, cN) * (1.0 - rough * 2.4) * 0.72);
   }
 
@@ -234,9 +289,9 @@ vec3 evalEnvironment(vec3 rd, float rough) {
   float omr = clamp(1.0 - rough, 0.0, 1.0);
   float gloss = omr * omr * omr;
   float sunAmt = max(dot(rd, L), 0.0);
-  if (sunAmt > 0.02) {
-    vec3 sunTint = mix(vec3(1.25, 1.14, 0.98), vec3(1.35, 0.78, 0.38), golden);
-    env += sunTint * pow(sunAmt, mix(5.0, 520.0, gloss)) * (0.12 + 3.6 * gloss);
+  if (sunAmt > 0.02 && nightF < 0.9) {
+    vec3 sunTint = mix(vec3(1.25, 1.14, 0.98), vec3(1.35, 0.74, 0.34), golden);
+    env += sunTint * pow(sunAmt, mix(5.0, 520.0, gloss)) * (0.12 + 3.6 * gloss) * (1.0 - nightF);
   }
   return env;
 }
@@ -269,7 +324,7 @@ float computeSoftShadow(vec3 worldPos, vec3 L) {
 
 vec3 traceLiteRay(vec3 ro, vec3 rd, float rough) {
   vec3 env = evalEnvironment(rd, rough);
-  if (rough > 0.58) return env;
+  if (u_LiteRayEnabled == 0 || rough > 0.58) return env;
   float minT = 1e6;
   vec3 hitCol = env;
   bool hit = false;
@@ -336,8 +391,12 @@ void main() {
     float hX = texture(u_AlbedoMap, tuv + vec2(0.0022, 0.0)).a;
     float hY = texture(u_AlbedoMap, tuv + vec2(0.0, 0.0022)).a;
     N = normalize(N + vec3((hC - hX) * 2.1, (hC - hY) * 2.1, 0.0));
-    baseColor = mix(baseColor, texLinear * (0.42 + 0.78 * baseColor), 0.85);
+    baseColor = mix(baseColor, texLinear * (0.42 + 0.78 * baseColor), 0.88);
     rough = clamp(rough * (0.78 + 0.42 * (1.0 - hC)), 0.025, 0.96);
+    if (u_TexEmissiveBoost > 0.01) {
+      float lum = dot(texLinear, vec3(0.35, 0.45, 0.20));
+      extraEmissive += texLinear * smoothstep(0.28, 0.75, lum) * u_TexEmissiveBoost;
+    }
   }
 
   if (u_PatternType == 1) {
@@ -353,12 +412,41 @@ void main() {
     N = normalize(N + vec3(bevel.x, 0.0, bevel.y));
     rough = clamp(0.34 + (1.0 - micro) * 0.24 + (1.0 - groove) * 0.25, 0.26, 0.78);
     baseColor *= 1.0 - smoothstep(24.0, 38.0, radial) * 0.55;
+  } else if (u_PatternType == 2) {
+    float n1 = noise3(v_LocalPos * 3.8);
+    float n2 = noise3(v_LocalPos * 8.5);
+    float wave = sin((v_LocalPos.x * 5.5 + v_LocalPos.y * 4.2 + v_LocalPos.z * 3.1) + n1 * 5.2 + n2 * 2.4);
+    float darkVein = smoothstep(0.72, 0.97, abs(wave));
+    float goldVein = smoothstep(0.90, 0.995, abs(sin(v_LocalPos.y * 9.0 + n1 * 6.5)));
+    baseColor = mix(u_Albedo, vec3(0.13, 0.15, 0.19), darkVein * 0.85);
+    baseColor = mix(baseColor, vec3(0.76, 0.58, 0.26), goldVein * 0.72);
+    N = normalize(N + vec3(n2 - 0.5, n1 - 0.5, (n1 + n2) * 0.5 - 0.5) * 0.14);
+    rough = clamp(0.24 + darkVein * 0.28, 0.18, 0.75);
+  } else if (u_PatternType == 4) {
+    // Chameleon Thin-Film Iridescent Titanium
+    float ndv = clamp(dot(N, V), 0.0, 1.0);
+    vec3 irid = 0.55 + 0.42 * cos(6.28318 * (ndv * 1.4 + v_LocalPos.y * 0.4 + vec3(0.0, 0.33, 0.67)));
+    baseColor = mix(u_Albedo, irid, 0.75);
+    extraEmissive += irid * pow(1.0 - ndv, 3.5) * 0.55;
+  } else if (u_PatternType == 5) {
+    // Cyber-Carbon Neon Circuit
+    vec2 cell = fract(v_UV * 18.0);
+    float weave = (step(0.5, cell.x) == step(0.5, cell.y)) ? 1.0 : 0.55;
+    baseColor = vec3(0.05, 0.06, 0.085) * (0.75 + 0.5 * weave);
+    vec2 ng = abs(fract(v_UV * 4.0) - 0.5);
+    float circuit = 1.0 - smoothstep(0.015, 0.05, min(ng.x, ng.y));
+    extraEmissive += vec3(0.08, 0.82, 1.0) * circuit * 1.8;
+  } else if (u_PatternType == 6) {
+    baseColor = evalFloorSurfaceColor(v_WorldPos.xz, 6);
+    float gd = noise2p(v_WorldPos.xz * 14.0);
+    N = normalize(N + vec3(gd - 0.5, 0.0, (1.0 - gd) - 0.5) * 0.08);
+    rough = 0.72; metal = 0.0;
   } else if (u_PatternType == 7) {
     baseColor = evalFloorSurfaceColor(v_WorldPos.xz, 7);
     float aggr = noise2p(v_WorldPos.xz * 26.0);
     N = normalize(N + vec3(aggr - 0.5, 0.0, fract(aggr * 7.3) - 0.5) * 0.07);
     rough = clamp(0.44 + aggr * 0.18, 0.38, 0.66);
-  } else if (u_PatternType == 8) {
+  } else if (u_PatternType == 8 || u_PatternType == 9) {
     if (abs(geomN.y) < 0.45) {
       float horizCoord = abs(geomN.x) > 0.5 ? v_WorldPos.z : v_WorldPos.x;
       vec2 wGrid = vec2(horizCoord * 1.85, (v_WorldPos.y - u_FloorY) * 1.75);
@@ -366,28 +454,33 @@ void main() {
       float winMask = step(0.16, wCell.x) * step(wCell.x, 0.84) * step(0.18, wCell.y) * step(wCell.y, 0.86);
       float roomHash = hash31(floor(vec3(wGrid, 1.0)));
       if (winMask > 0.5) {
-        metal = 0.15;
-        rough = 0.065;
-        vec2 mullionBevel = (smoothstep(0.78, 0.84, wCell) - smoothstep(0.22, 0.16, wCell)) * 0.14;
+        metal = 0.0; rough = 0.035;
+        vec2 mullionBevel = (smoothstep(0.78, 0.84, wCell) - (1.0 - smoothstep(0.16, 0.22, wCell))) * 0.14;
         N = normalize(geomN + vec3(mullionBevel.x * geomN.z, mullionBevel.y, -mullionBevel.x * geomN.x));
-        baseColor = mix(vec3(0.08, 0.13, 0.19), vec3(0.16, 0.22, 0.28), roomHash);
-        if (roomHash > 0.62) extraEmissive += vec3(1.0, 0.82, 0.56) * 0.52;
+        if (u_PatternType == 9 || u_SunDir.y < 0.05) {
+          vec3 neonCol = roomHash > 0.55 ? vec3(0.12, 0.82, 1.0) : vec3(1.0, 0.42, 0.68);
+          baseColor = vec3(0.05, 0.08, 0.13);
+          if (roomHash > 0.35) extraEmissive += neonCol * 1.45;
+        } else {
+          baseColor = mix(vec3(0.08, 0.13, 0.19), vec3(0.16, 0.22, 0.28), roomHash);
+          if (roomHash > 0.62) extraEmissive += vec3(1.0, 0.82, 0.56) * 0.52;
+        }
       } else {
-        metal = 0.04;
-        rough = 0.64;
-        baseColor *= 0.94;
+        metal = 0.04; rough = 0.64; baseColor *= 0.94;
       }
     }
   }
 
   float NdotV = max(dot(N, V), 0.001);
-  float NdotL = max(dot(N, L), 0.0);
-  vec3 H = normalize(V + L);
+  float nightF = clamp(-L.y * 3.5, 0.0, 1.0);
+  vec3 effL = (L.y >= -0.05) ? L : normalize(vec3(-L.x, abs(L.y) + 0.35, -L.z));
+  float NdotL = max(dot(N, effL), 0.0);
+  vec3 H = normalize(V + effL);
   float NdotH = max(dot(N, H), 0.0);
   float VdotH = max(dot(V, H), 0.0);
 
   float f0Dielectric = pow((max(u_IOR, 1.35) - 1.0) / (max(u_IOR, 1.35) + 1.0), 2.0);
-  vec3 F0 = mix(vec3(clamp(f0Dielectric, 0.035, 0.08)), baseColor, metal);
+  vec3 F0 = mix(vec3(clamp(f0Dielectric, 0.035, 0.18)), baseColor, metal);
   vec2 dfg = envBRDFApprox(rough, NdotV);
   vec3 multiScatterEnergy = vec3(1.0) + F0 * (1.0 / max(dfg.x + dfg.y, 0.06) - 1.0);
 
@@ -407,10 +500,11 @@ void main() {
   float burley = (1.0 + (fd90 - 1.0) * nl5) * (1.0 + (fd90 - 1.0) * nv5);
   vec3 kD = (vec3(1.0) - F) * (1.0 - metal) * (1.0 - u_Transmission);
 
-  float sunElev = clamp(L.y, 0.02, 1.0);
-  vec3 sunRadiance = mix(vec3(4.35, 2.55, 1.38), vec3(3.85, 3.65, 3.38), smoothstep(0.04, 0.46, sunElev));
-  float horizonShadow = smoothstep(-0.04, 0.08, dot(geomN, L));
-  float sunShadow = (NdotL > 0.001 && horizonShadow > 0.001) ? (computeSoftShadow(v_WorldPos, L) * horizonShadow) : 0.0;
+  float sunElev = clamp(L.y, 0.0, 1.0);
+  vec3 dayRad = mix(vec3(4.35, 2.35, 1.18), vec3(3.85, 3.65, 3.38), smoothstep(0.03, 0.46, sunElev));
+  vec3 sunRadiance = mix(dayRad, vec3(0.45, 0.62, 0.95), nightF);
+  float horizonShadow = smoothstep(-0.04, 0.08, dot(geomN, effL));
+  float sunShadow = (NdotL > 0.001 && horizonShadow > 0.001) ? (computeSoftShadow(v_WorldPos, effL) * horizonShadow) : 0.0;
   vec3 directLight = ((kD * baseColor * (burley / PI)) + specBRDF) * sunRadiance * (NdotL * sunShadow);
 
   vec3 explosionLight = vec3(0.0);
@@ -447,18 +541,20 @@ void main() {
     }
   }
 
-  vec3 skyZenithIrr = mix(vec3(0.28, 0.39, 0.58), vec3(0.36, 0.32, 0.36), pow(1.0 - sunElev, 2.0));
-  vec3 skyHorizIrr  = mix(vec3(0.26, 0.31, 0.38), vec3(0.45, 0.32, 0.22), pow(1.0 - sunElev, 2.0));
-  vec3 groundBounceIrr = sunRadiance * (0.068 * sunElev) * vec3(0.88, 0.84, 0.78);
+  vec3 skyZenithIrr = mix(mix(vec3(0.28, 0.39, 0.58), vec3(0.36, 0.32, 0.36), pow(1.0 - sunElev, 2.0)), vec3(0.06, 0.09, 0.16), nightF);
+  vec3 skyHorizIrr  = mix(mix(vec3(0.26, 0.31, 0.38), vec3(0.45, 0.32, 0.22), pow(1.0 - sunElev, 2.0)), vec3(0.05, 0.07, 0.12), nightF);
+  vec3 groundBounceIrr = sunRadiance * (0.068 * max(0.15, sunElev)) * vec3(0.88, 0.84, 0.78);
   vec3 hemiIrradiance = mix(groundBounceIrr + skyHorizIrr * 0.45, skyZenithIrr, clamp(N.y * 0.5 + 0.5, 0.0, 1.0));
   vec3 bounceCol = vec3(0.0);
-  for (int i = 0; i < 8; i++) {
-    if (i >= u_ProxyCount) break;
-    vec3 toP = u_ProxyPosRad[i].xyz - v_WorldPos;
-    float d2 = dot(toP, toP);
-    if (d2 < 36.0 && int(u_ProxyColorMeta[i].w + 0.5) != u_CurrentEntityId) {
-      float invD = inversesqrt(max(d2, 0.04));
-      bounceCol += u_ProxyColorMeta[i].rgb * (max(dot(N, toP * invD), 0.0) * u_ProxyPosRad[i].w * 0.22 / max(d2, 0.25));
+  if (u_NanoGIEnabled == 1) {
+    for (int i = 0; i < 8; i++) {
+      if (i >= u_ProxyCount) break;
+      vec3 toP = u_ProxyPosRad[i].xyz - v_WorldPos;
+      float d2 = dot(toP, toP);
+      if (d2 < 36.0 && int(u_ProxyColorMeta[i].w + 0.5) != u_CurrentEntityId) {
+        float invD = inversesqrt(max(d2, 0.04));
+        bounceCol += u_ProxyColorMeta[i].rgb * (max(dot(N, toP * invD), 0.0) * u_ProxyPosRad[i].w * 0.22 / max(d2, 0.25));
+      }
     }
   }
   vec3 indirectDiffuse = (hemiIrradiance + bounceCol) * kD * baseColor * floorAO;
@@ -474,7 +570,7 @@ void main() {
   if (u_Transmission > 0.02) {
     float ior = max(u_IOR, 1.08);
     float eta = 1.0 / ior;
-    float disp = (ior - 1.0) * 0.012 * u_DispersionStrength;
+    float disp = (ior - 1.0) * 0.016 * u_DispersionStrength;
     vec3 refrR = refract(-V, N, max(0.32, eta - disp));
     vec3 refrG = refract(-V, N, eta);
     vec3 refrB = refract(-V, N, min(0.98, eta + disp));
@@ -502,7 +598,7 @@ void main() {
     vec3 beerTint = pow(clamp(baseColor, vec3(0.08), vec3(1.0)), vec3(1.15 - 0.58 * NdotV));
     float f0Glass = pow((ior - 1.0) / (ior + 1.0), 2.0);
     float glassFresnel = clamp(f0Glass + (1.0 - f0Glass) * pow(1.0 - NdotV, 5.0), 0.04, 0.96);
-    float internalGlint = pow(max(dot(-N, normalize(V - L)), 0.0), 120.0) * 1.25 * sunShadow;
+    float internalGlint = pow(max(dot(-N, normalize(V - effL)), 0.0), 120.0) * 1.25 * sunShadow;
     indirectSpec = reflColor * glassFresnel + sunRadiance * 0.32 * internalGlint;
     transColor = refractedScene * beerTint * u_Transmission * (1.0 - glassFresnel);
   }
@@ -516,10 +612,9 @@ void main() {
 
   vec3 color = directLight + explosionLight + indirectDiffuse + indirectSpec + transColor + clearcoatSpec + u_Emissive + extraEmissive;
 
-  // Physical Aerial Perspective Distance Haze
   float camDist = length(u_CamPos - v_WorldPos);
-  float fogAmt = 1.0 - exp(-max(0.0, camDist - 18.0) * 0.011);
-  vec3 fogCol = mix(vec3(0.42, 0.58, 0.78), vec3(0.82, 0.55, 0.34), pow(1.0 - sunElev, 2.2) * 0.7);
+  float fogAmt = 1.0 - exp(-max(0.0, camDist - 20.0) * 0.010);
+  vec3 fogCol = mix(mix(vec3(0.42, 0.58, 0.78), vec3(0.84, 0.50, 0.28), pow(1.0 - sunElev, 2.2) * 0.75), vec3(0.025, 0.04, 0.085), nightF);
   color = mix(color, fogCol, clamp(fogAmt, 0.0, 0.45));
 
   fragColor = vec4(max(color, vec3(0.0)), 1.0);
@@ -565,15 +660,16 @@ void main() {
   vec3 N = normalize(v_WorldNormal);
   vec3 V = normalize(u_CamPos - v_WorldPos);
   vec3 L = normalize(u_SunDir);
+  float nightF = clamp(-L.y * 3.5, 0.0, 1.0);
   vec3 R = reflect(-V, N);
   float NdotV = max(dot(N, V), 0.002);
   float fresnel = clamp(0.02 + 0.98 * pow(1.0 - NdotV, 5.0), 0.02, 0.96);
 
-  vec3 skyRefl = mix(vec3(0.38, 0.56, 0.78), vec3(0.035, 0.11, 0.30), pow(max(R.y, 0.0), 0.48));
-  float sunSpec = pow(max(dot(R, L), 0.0), 420.0) * 8.5;
-  vec3 deepWater = vec3(0.018, 0.14, 0.22);
-  vec3 sss = vec3(0.04, 0.42, 0.48) * pow(max(dot(V, -L + N * 0.45), 0.0), 3.0) * 0.45;
-  float foam = smoothstep(31.5, 35.5, max(abs(v_WorldPos.x), abs(v_WorldPos.z))) * 0.35;
+  vec3 skyRefl = mix(mix(vec3(0.38, 0.56, 0.78), vec3(0.035, 0.11, 0.30), pow(max(R.y, 0.0), 0.48)), vec3(0.02, 0.04, 0.09), nightF);
+  float sunSpec = pow(max(dot(R, L), 0.0), 420.0) * 8.5 * (1.0 - nightF);
+  vec3 deepWater = mix(vec3(0.018, 0.14, 0.22), vec3(0.008, 0.04, 0.08), nightF);
+  vec3 sss = vec3(0.04, 0.42, 0.48) * pow(max(dot(V, -L + N * 0.45), 0.0), 3.0) * 0.45 * (1.0 - nightF);
+  float foam = smoothstep(31.5, 35.5, max(abs(v_WorldPos.x), abs(v_WorldPos.z))) * 0.30;
 
   vec3 col = mix(deepWater + sss, skyRefl + vec3(1.0, 0.93, 0.80) * sunSpec, fresnel) + vec3(foam);
   fragColor = vec4(col, clamp(0.68 + fresnel * 0.28, 0.68, 0.96));
@@ -623,20 +719,41 @@ void main() {
   float phase = v_KindPhase.y;
 
   if (kind == 0) {
-    // Billowing Smoke Plume
     float n = hash21(floor(v_UV * 12.0 + phase * 3.0)) * 0.25 + 0.75;
     float a = pow(1.0 - r, 1.8) * v_Col.a * n;
     fragColor = vec4(v_Col.rgb, clamp(a, 0.0, 0.88));
   } else if (kind == 2) {
-    // Supersonic Shockwave Ring
     float ring = exp(-pow((r - 0.78) * 9.5, 2.0));
     fragColor = vec4(v_Col.rgb * ring * 2.6, ring * v_Col.a);
+  } else if (kind == 3) {
+    // Black Hole Event Horizon + Glowing Accretion Ring!
+    float eventHorizon = smoothstep(0.36, 0.42, r);
+    float ring = exp(-pow((r - 0.52) * 7.5, 2.0)) * 3.8;
+    float swirl = 0.75 + 0.25 * sin(atan(d.y, d.x) * 6.0 - phase * 8.0 + r * 12.0);
+    vec3 col = v_Col.rgb * ring * swirl * eventHorizon;
+    float alpha = (r < 0.39) ? 0.98 : clamp(ring * 0.85, 0.0, 0.95);
+    fragColor = vec4(col, alpha);
   } else {
-    // Blackbody Fireball / Core Flash / Sparks
     float core = pow(max(0.0, 1.0 - r), 2.1);
     vec3 hot = mix(v_Col.rgb, vec3(1.4, 1.25, 0.95), core * 0.65);
     fragColor = vec4(hot * (core * 2.8) * v_Col.a, core * v_Col.a);
   }
+}
+)GLSL";
+
+static const char* WIRE_VERT = R"GLSL(#version 330 core
+layout(location = 0) in vec3 a_Position;
+uniform mat4 u_MVP;
+void main() {
+  gl_Position = u_MVP * vec4(a_Position, 1.0);
+}
+)GLSL";
+
+static const char* WIRE_FRAG = R"GLSL(#version 330 core
+out vec4 fragColor;
+uniform vec3 u_WireColor;
+void main() {
+  fragColor = vec4(u_WireColor, 0.85);
 }
 )GLSL";
 
@@ -847,7 +964,10 @@ void main() {
 
   if (u_FlareStrength > 0.01) {
     if (u_SunScreenPos.z > 0.01) {
-      c += computeLensFlare(v_UV, u_SunScreenPos.xy, vec3(1.0, 0.90, 0.72), u_FlareStrength * u_SunScreenPos.z * 0.55);
+      vec2 sunUV = clamp(u_SunScreenPos.xy, vec2(0.001), vec2(0.999));
+      vec3 sunSample = texture(u_SceneTex, sunUV).rgb;
+      float sunVisibility = smoothstep(0.55, 1.10, max(sunSample.r, max(sunSample.g, sunSample.b))) * step(0.0, u_SunScreenPos.x) * step(u_SunScreenPos.x, 1.0) * step(0.0, u_SunScreenPos.y) * step(u_SunScreenPos.y, 1.0);
+      c += computeLensFlare(v_UV, u_SunScreenPos.xy, vec3(1.0, 0.90, 0.72), u_FlareStrength * u_SunScreenPos.z * sunVisibility * 0.55);
     }
     if (u_FlashScreenPos.z > 0.05) {
       c += computeLensFlare(v_UV, u_FlashScreenPos.xy, vec3(1.0, 0.74, 0.40), u_FlareStrength * min(1.4, u_FlashScreenPos.z * 0.14));
@@ -867,7 +987,6 @@ out vec2 v_UV;
 void main() {
   vec2 uv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
   vec2 ndc = uv * 2.0 - 1.0;
-  // Flip Y so top-down GDI bitmap maps 1:1 to screen coordinates
   v_UV = vec2(uv.x, 1.0 - uv.y);
   gl_Position = vec4(ndc, 0.0, 1.0);
 }

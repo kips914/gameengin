@@ -1,3 +1,6 @@
+import { FrameInterpolation, FRAME_INTERPOLATION_VERT, FRAME_INTERPOLATION_FRAG } from './frameInterpolation.js';
+import { ProjectMeshCache } from './projectMeshCache.js';
+import { sortGlassBackToFront } from './renderQueue.js';
 /**
  * AstraForge 3D Unified Engine — Next-Gen Hardware WebGL2 HDR Renderer (v2.1.0 & v3.0.0+)
  *  - RGBA16F Floating-Point HDR Ping-Pong Temporal FBO Pipeline (auto-fallback to RGBA8)
@@ -175,6 +178,7 @@ export class WebGL2Renderer {
     this.wireShader = new GLShader(gl, WIRE_VERT, WIRE_FRAG);
 
     this.emptyVao = gl.createVertexArray();
+    this.frameInterpolation = new FrameInterpolation(gl, new GLShader(gl, FRAME_INTERPOLATION_VERT, FRAME_INTERPOLATION_FRAG), this.emptyVao);
     this.clothVao = gl.createVertexArray();
     this.clothVbo = gl.createBuffer();
 
@@ -196,6 +200,7 @@ export class WebGL2Renderer {
 
     this.dummyWhiteTex = this._createDummyWhiteTex(gl);
     this.customHeroMesh = null;
+    this.projectMeshes = new ProjectMeshCache(data => new GLMesh(gl, data), mesh => mesh.destroy(gl));
     this._glassQueue = [];
 
     this.wireframeOverlay = false;
@@ -385,6 +390,11 @@ export class WebGL2Renderer {
   }
 
   _resolveEntityMesh(e, lod) {
+    if (e.projectAssetId) {
+      const mesh = this.projectMeshes.get(e.projectAssetId);
+      if (!mesh) throw new Error('Отсутствует GPU-модель проекта: ' + e.projectAssetId);
+      return mesh;
+    }
     if (e.meshType === CUSTOM_MODEL_MESH_TYPE && this.customHeroMesh) {
       return this.customHeroMesh;
     }
@@ -392,7 +402,10 @@ export class WebGL2Renderer {
     return bucket[lod];
   }
 
-  render(engine, screenW, screenH) {
+  canPresentInterpolated() { return this.hasHistory && this.frameInterpolation.ready; }
+  presentInterpolated(alpha) { return this.canPresentInterpolated() && this.frameInterpolation.present(alpha); }
+
+  render(engine, screenW, screenH, presentAlpha=1) {
     const gl = this.gl;
     this.lastDrawCalls = 0;
     this.lastTriangles = 0;
@@ -706,6 +719,7 @@ export class WebGL2Renderer {
 
     // 5. TRUE SEE-THROUGH OPTICAL GLASS PASS (Lazy VRAM Backdrop Snapshot + Lens Dispersion!)
     if (this._glassQueue.length > 0) {
+      sortGlassBackToFront(this._glassQueue, engine.camera.position);
       this._ensureBackdropTex(rw, rh);
       gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D, this.backdropTex);
@@ -717,6 +731,13 @@ export class WebGL2Renderer {
       this.pbrShader.setInt(gl, 'u_UseBackdropRefraction', 1);
 
       for (let i = 0; i < this._glassQueue.length; i++) {
+        // Bounded copies allow near glass to refract the previously rendered far glass.
+        // Beyond four layers we reuse the latest snapshot to cap bandwidth on mobile.
+        if (i > 0 && i < 4) {
+          gl.activeTexture(gl.TEXTURE2);
+          gl.bindTexture(gl.TEXTURE_2D, this.backdropTex);
+          gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, rw, rh);
+        }
         const e = this._glassQueue[i];
         const isHero = (e === engine.hero);
         if (isHero && isV3 && engine.animController) {
@@ -840,7 +861,7 @@ export class WebGL2Renderer {
     this.postShader.setFloat(gl, 'u_Sharpness', (isV3 && srCfg.id > 0) ? srCfg.sharpness : engine.hyperOpt.casSharpness);
     this.postShader.setFloat(gl, 'u_TemporalBlend', this.hasHistory ? srCfg.temporalBlend : 0.0);
     this.postShader.setInt(gl, 'u_DlssGen', (engine.astraSR && engine.astraSR.generation) ? engine.astraSR.generation : 15);
-    this.postShader.setInt(gl, 'u_ChronoEnabled', (this.hasHistory && chronoMult > 1) ? 1 : 0);
+    this.postShader.setInt(gl, 'u_ChronoEnabled', 0);
     this.postShader.setVec2(
       gl,
       'u_MotionVec',
@@ -874,9 +895,15 @@ export class WebGL2Renderer {
     gl.bindVertexArray(null);
     this.lastDrawCalls++;
 
+    let generated=false;
+    if (chronoMult > 1) {
+      this.frameInterpolation.capture(screenW,screenH,this.hasHistory,engine.chronoFrame.motionVecX,engine.chronoFrame.motionVecY);
+      if (presentAlpha < 1 && this.frameInterpolation.ready) generated=this.frameInterpolation.present(presentAlpha);
+    } else if (this.frameInterpolation.textures.length) this.frameInterpolation.destroy();
     this.pingIndex = prevIdx;
     this.hasHistory = true;
     this._prevJitterUVX = currJitterUVX;
     this._prevJitterUVY = currJitterUVY;
+    return generated;
   }
 }

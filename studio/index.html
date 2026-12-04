@@ -31,7 +31,7 @@
 
     <div class="telemetry-bar">
       <div class="fps-pill" id="fpsBadge">60 FPS</div>
-      <div class="fg-pill" id="fgBadge">ChronoFrame: 120 FPS (2×)</div>
+      <div class="fg-pill" id="fgBadge">Вывод: — FPS · без интерполяции</div>
       <div class="metric-chip" id="srBadge">Astra DLSS 2.0: 67%</div>
       <div class="metric-chip" id="physBadge">FluxPhys: 0.12 мс</div>
       <div class="metric-chip" id="texBadge">AstraTex: 1080P</div>
@@ -40,8 +40,9 @@
     <div class="downloads">
       <button class="btn-accent" id="btnTopCenter" title="Вернуть объект в центр">🎯 В центр</button>
       <button class="btn-outline" id="btnFullscreen" title="Полноэкранный режим ПК">⛶ Экран</button>
+      <a class="btn-outline" href="../visual-editor/index.html">🛠 Конструктор</a>
       <a class="btn-accent" href="../AstraForge3D-Engine.zip" download>Скачать SDK (.ZIP)</a>
-      <a class="btn-emerald" href="../AstraForge3D-TestApp.apk" download>Единый .APK (Android)</a>
+      <a class="btn-emerald" href="../AstraForge3D-TestApp-Dev.apk" download>Обновлённый APK (тест)</a>
     </div>
   </header>
 
@@ -113,7 +114,7 @@
             <button class="chip" data-anim="2">Турбо-Разворот</button>
             <button class="chip" data-anim="3">Прыжковый Цикл</button>
             <button class="chip" data-anim="4">Скелетная Био-Волна</button>
-            <button class="chip" data-anim="5">Ключи FBX / JSON</button>
+            <button class="chip" data-anim="5">Ключи JSON</button>
           </div>
           <label class="slider-label">
             <span>Скорость анимации</span>
@@ -377,12 +378,13 @@
             <button class="chip" data-sr="5">Ultra Perf 1.5 (34% ⚡)</button>
           </div>
 
-          <h3>ChronoFrame™ — Генерация кадров (Optical Flow)</h3>
+          <h3>ChronoFrame™ — экспериментальная интерполяция (Web)</h3>
           <div class="grid-btns-3" id="chronoGrid">
-            <button class="chip" data-fg="0">1× Выкл</button>
-            <button class="chip active" data-fg="1">🔥 2× Кадры</button>
-            <button class="chip" data-fg="2">⚡ 3× Мульти</button>
+            <button class="chip active" data-fg="0">Выкл</button>
+            <button class="chip" data-fg="1">2× Интерполяция</button>
+            <button class="chip" data-fg="2">3× Интерполяция</button>
           </div>
+          <p class="hint">Промежуточные кадры между полными рендерами: может добавить задержку и артефакты, не гарантирует повышение FPS. Эффект зависит от частоты экрана.</p>
         </div>
 
         <h3>Пресеты адаптации и оптимизации (Телефон / ПК)</h3>

@@ -6,7 +6,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-SDK_ROOT="${ANDROID_SDK_ROOT:-/tmp/android-sdk}"
+SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/tmp/android-sdk}}"
 JAVA_BIN="${JAVA_BIN:-$SDK_ROOT/venv/lib/python3.11/site-packages/jdk4py/java-runtime/bin/java}"
 KEYTOOL_BIN="${KEYTOOL_BIN:-$SDK_ROOT/venv/lib/python3.11/site-packages/jdk4py/java-runtime/bin/keytool}"
 AAPT2_BIN="${AAPT2_BIN:-$SDK_ROOT/build-tools/aapt2}"
@@ -16,8 +16,10 @@ ECJ_JAR="${ECJ_JAR:-$SDK_ROOT/ecj.jar}"
 D8_JAR="${D8_JAR:-$SDK_ROOT/build-tools/lib/d8.jar}"
 APKSIGNER_JAR="${APKSIGNER_JAR:-$SDK_ROOT/build-tools/lib/apksigner.jar}"
 
-WORK_DIR="/tmp/astraforge-apk-build"
-rm -rf "$WORK_DIR"
+WORK_PARENT="${ASTRA_APK_WORK_DIR:-${TMPDIR:-/tmp}}"
+mkdir -p "$WORK_PARENT"
+WORK_DIR="$(mktemp -d "$WORK_PARENT/astraforge-apk-XXXXXX")"
+trap 'rm -rf "$WORK_DIR"' EXIT
 mkdir -p "$WORK_DIR/gen" "$WORK_DIR/classes" "$WORK_DIR/out"
 
 echo "[1/6] Generating multi-DPI app launcher icons..."
@@ -52,7 +54,8 @@ echo "[5/6] Packaging classes.dex & running 4-byte zipalign..."
 "$ZIPALIGN_BIN" -f -p 4 "$WORK_DIR/out/unaligned.apk" "$WORK_DIR/out/aligned.apk"
 
 echo "[6/6] Signing APK (Scheme v1 + v2 + v3) & verifying..."
-KEYSTORE="$WORK_DIR/release.keystore"
+KEYSTORE="${ASTRA_DEBUG_KEYSTORE:-$WORK_DIR/release.keystore}"
+if [ ! -f "$KEYSTORE" ]; then
 "$KEYTOOL_BIN" -genkeypair -v \
     -keystore "$KEYSTORE" \
     -storepass astraforge123 \
@@ -60,8 +63,9 @@ KEYSTORE="$WORK_DIR/release.keystore"
     -alias astraforge \
     -keyalg RSA -keysize 2048 -validity 10000 \
     -dname "CN=AstraForge 3D Mobile Engine, OU=Graphics, O=AstraForge, L=Warsaw, S=Mazovia, C=PL" >/dev/null 2>&1
+fi
 
-OUT_APK="$ROOT_DIR/AstraForge3D-TestApp.apk"
+OUT_APK="${ASTRA_APK_OUT:-$ROOT_DIR/AstraForge3D-TestApp.apk}"
 "$JAVA_BIN" --enable-native-access=ALL-UNNAMED -jar "$APKSIGNER_JAR" sign \
     --ks "$KEYSTORE" \
     --ks-pass pass:astraforge123 \
@@ -78,5 +82,4 @@ OUT_APK="$ROOT_DIR/AstraForge3D-TestApp.apk"
 "$JAVA_BIN" --enable-native-access=ALL-UNNAMED -jar "$APKSIGNER_JAR" verify --verbose "$OUT_APK"
 "$AAPT2_BIN" dump badging "$OUT_APK"
 ls -lh "$OUT_APK"
-rm -rf "$WORK_DIR"
 echo "SUCCESS: Built $OUT_APK"

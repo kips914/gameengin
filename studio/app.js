@@ -1,3 +1,4 @@
+import { FrameScheduler } from '../engine/web/renderer/frameScheduler.js';
 import {
   AstraForgeEngine,
   MATERIAL_PRESETS,
@@ -27,7 +28,6 @@ function applyPlatformLayout(mode) {
     : 'ПК: ЛКМ — крутить • ПКМ — камера • WASD/QE — полёт • X / Пробел — Реалистичный Взрыв! • 1..9 — Материалы';
   refreshSdkCode();
 }
-applyPlatformLayout(engine.platformMode);
 
 // Engine Version Switcher (2.1.0 <-> 3.0.0)
 function applyEngineVersionUI(ver) {
@@ -643,6 +643,7 @@ document.querySelectorAll('#chronoGrid .chip').forEach((btn) => {
     document.querySelectorAll('#chronoGrid .chip').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
     engine.chronoFrame.setMode(Number(btn.dataset.fg));
+    engine.renderer.hasHistory=false;
     refreshSdkCode();
   });
 });
@@ -776,7 +777,7 @@ int main() {
     astraforge::UnifiedEngine engine(astraforge::EngineVersion::V3_0_0);
     engine.setDlssGeneration(astraforge::DlssGeneration::${dlssGen}); // 1.5 = Сильная оптим. | 2.0 = Ультра
     engine.setAstraSR(static_cast<astraforge::AstraSRMode>(${srMode}));
-    engine.setChronoFrameMultiplier(${fgMult});         // ChronoFrame™ ${fgMult}x генерация кадров
+    engine.setChronoFrameMultiplier(${fgMult});         // Параметр совместимости: Android пока без интерполяции
     auto hero = engine.importModel("${modelName}", "");
     engine.triggerRealisticExplosion({0, 1, 0});        // Реалистичный многослойный взрыв!
     engine.step(1.0f / 60.0f);
@@ -792,7 +793,7 @@ int main(void) {
     af_engine_init(&eng, AF_VERSION_3_0_0, AF_PLATFORM_${engine.platformMode === 'mobile' ? 'MOBILE' : 'PC'});
     af_engine_set_dlss_gen(&eng, AF_${dlssGen});        /* Astra DLSS 1.5 ⚡ или DLSS 2.0 💎 */
     af_engine_set_astra_sr(&eng, (AfAstraSRMode)${srMode});
-    af_engine_set_chrono_frame(&eng, ${fgMult});        /* Генерация кадров ${fgMult}x */
+    af_engine_set_chrono_frame(&eng, ${fgMult});        /* Параметр совместимости, не гарантирует генерацию кадров */
     af_trigger_realistic_explosion(&eng, (AfVec3){0, 1, 0}, 0);
     af_engine_step(&eng, 0.0166f);
     return 0;
@@ -805,7 +806,7 @@ using AstraForge;
 var engine = new AstraForgeEngine(EngineVersion.V3_0_0, DeviceProfile.${engine.platformMode === 'mobile' ? 'Mobile' : 'PC'});
 engine.DlssVersion = DlssGeneration.${dlssGen};         // Astra DLSS 1.5 ⚡ (Сильная оптим.) / 2.0 💎
 engine.SuperResolution = (AstraSRMode)${srMode};
-engine.ChronoFrameMultiplier = ${fgMult};               // Генерация кадров ${fgMult}x
+engine.ChronoFrameMultiplier = ${fgMult};               // Параметр совместимости, не гарантирует генерацию кадров
 engine.HeroOpticalMaterial = OpticalMaterial.CrystalGlass;
 engine.TriggerRealisticExplosion(new Vec3(0, 1, 0));    // Реалистичный взрыв + ударная волна!
 engine.Step(1f / 60f);`;
@@ -842,7 +843,7 @@ AstraEngine engine = new AstraEngine();
 engine.setEngineVersion("${ver}");
 engine.astraSRTech.setGeneration(${dlssNum});            // 15 = Astra DLSS 1.5 ⚡ | 20 = DLSS 2.0 💎
 engine.astraSRTech.setMode(${srMode});
-engine.setHeroMaterial(${engine.heroMatIndex});          // Зеркало или прозрачное стекло`;
+engine.setHeroMaterial(${engine.heroMatIndex});          // Зеркало или прозрачное стекло
 engine.textureManager.setResolutionTier("${texTier}");
 engine.textureManager.setTexturePreset(${engine.textureManager.currentPresetId}); // AstraTex™
 engine.effectsLibrary.setAmbientPreset(${engine.effectsLibrary.ambientPresetIndex});
@@ -878,35 +879,45 @@ document.getElementById('btnExportJson').addEventListener('click', () => {
   a.click();
 });
 
-refreshSdkCode();
+applyPlatformLayout(engine.platformMode);
 
-// Main Real-Time Engine Loop & Live Telemetry
+// Measured display callbacks and completed full renders (not a multiplied FPS estimate).
+const frameScheduler = new FrameScheduler();
 let lastT = performance.now();
+let viewportSignature = '';
 let uiTimer = 0;
+document.addEventListener('visibilitychange', () => { frameScheduler.reset(); engine.renderer.hasHistory=false; lastT=performance.now(); });
 
 function loop(now) {
   const dt = Math.min((now - lastT) / 1000, 0.05);
   lastT = now;
 
-  engine.step(dt);
+  const signature = `${canvas.clientWidth}:${canvas.clientHeight}:${window.devicePixelRatio || 1}`;
+  if (viewportSignature && signature!==viewportSignature) { frameScheduler.reset(); engine.renderer.hasHistory=false; }
+  viewportSignature=signature;
+  frameScheduler.tick(now,engine.chronoFrame.getMultiplier(engine.engineVersion),
+    ()=>engine.renderer.canPresentInterpolated(),
+    (gameDt,alpha)=>engine.step(gameDt,alpha),
+    alpha=>engine.renderer.presentInterpolated(alpha) && alpha<1);
 
   uiTimer += dt;
   if (uiTimer >= 0.25) {
     uiTimer = 0;
     const p = engine.profiler;
-    const baseFps = Math.round(p.fps);
     const mult = engine.chronoFrame.getMultiplier(engine.engineVersion);
-    const genFps = baseFps * mult;
+    const outFps = Math.round(frameScheduler.outputFps);
+    const actualSceneFps = Math.round(frameScheduler.nativeFps);
+    const syntheticFps = Math.round(frameScheduler.syntheticFps);
 
     const fpsEl = document.getElementById('fpsBadge');
-    fpsEl.textContent = `${baseFps} FPS (${p.frameMs.toFixed(1)} мс)`;
+    fpsEl.textContent = actualSceneFps ? `${actualSceneFps} рендер FPS (${(1000/frameScheduler.nativeFps).toFixed(1)} мс/кадр)` : 'Рендер: измерение…';
 
     const fgEl = document.getElementById('fgBadge');
     if (engine.engineVersion === '3.0.0' && mult > 1) {
-      fgEl.textContent = `ChronoFrame™: ${genFps} FPS (${mult}×)`;
+      fgEl.textContent = `Вывод: ${outFps} FPS · промежут.: ${syntheticFps} FPS`;
       fgEl.style.opacity = '1';
     } else {
-      fgEl.textContent = `Кадры: 1× (Натив)`;
+      fgEl.textContent = `Вывод: ${outFps} FPS · без интерполяции`;
       fgEl.style.opacity = '0.65';
     }
 

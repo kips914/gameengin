@@ -271,7 +271,7 @@ public final class AstraTestSandboxView extends FrameLayout {
         row1.setGravity(Gravity.CENTER_VERTICAL);
 
         fpsBadgeText = new TextView(ctx);
-        fpsBadgeText.setText("60x2 FPS");
+        fpsBadgeText.setText("— FPS");
         fpsBadgeText.setSingleLine(true);
         fpsBadgeText.setMaxLines(1);
         fpsBadgeText.setIncludeFontPadding(false);
@@ -1425,16 +1425,17 @@ public final class AstraTestSandboxView extends FrameLayout {
         srhsv.addView(srrow);
         v3DlssBox.addView(srhsv);
 
-        v3DlssBox.addView(makeSectionLabel("v3.0 — ChronoFrame™ (Генерация кадров) и EchoWave™ 3D Звук:"));
+        v3DlssBox.addView(makeSectionLabel("ChronoFrame: интерполяция пока только в Web; EchoWave™ 3D Звук:"));
         HorizontalScrollView fghsv = new HorizontalScrollView(ctx);
         fghsv.setHorizontalScrollBarEnabled(false);
         LinearLayout fgrow = new LinearLayout(ctx);
         fgrow.setOrientation(LinearLayout.HORIZONTAL);
 
-        final String[] fgLabels = new String[] { "Кадры 1×", "Генерация 2× FPS", "Генерация 3× FPS" };
+        final String[] fgLabels = new String[] { "Кадры 1×", "2× — только Web", "3× — только Web" };
         for (int i = 0; i < fgLabels.length; i++) {
             final int fgIdx = i;
-            Button fb = makeCompactButton(fgLabels[i], i == 1);
+            Button fb = makeCompactButton(fgLabels[i], i == 0);
+            if (i > 0) fb.setEnabled(false);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, dp(33)
             );
@@ -1696,18 +1697,13 @@ public final class AstraTestSandboxView extends FrameLayout {
     private void updateTelemetryHud() {
         boolean isV3 = glView.engine.isVersion3();
         float fps = glView.engine.profiler.currentFps;
-        int mult = glView.engine.chronoFrameTech.getMultiplier(isV3);
-        float effFps = fps * mult;
+        float effFps = fps;
         float ms = glView.engine.profiler.avgFrameTimeMs;
         float savedGpu = glView.engine.hyperOptTech.getSavedPixelPercent();
         int culled = glView.engine.hyperOptTech.culledObjects;
         String mapName = WorldMapManager.MAP_NAMES[glView.engine.worldMap.currentMap];
 
-        if (isV3 && mult > 1) {
-            fpsBadgeText.setText(String.format(Locale.US, "%.0fx%d=%.0f FPS", fps, mult, effFps));
-        } else {
-            fpsBadgeText.setText(String.format(Locale.US, "%.0f FPS", fps));
-        }
+        fpsBadgeText.setText(String.format(Locale.US, "%.0f FPS", fps));
 
         if (effFps >= 50f) {
             fpsBadgeText.setTextColor(Color.rgb(52, 211, 153));

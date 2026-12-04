@@ -6,6 +6,7 @@ import android.view.GestureDetector;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import com.astraforge.engine.core.AstraEngine;
+import com.astraforge.engine.core.AstraProjectBootstrap;
 import com.astraforge.engine.core.Entity;
 import com.astraforge.engine.math.Vec3;
 import javax.microedition.khronos.egl.EGLConfig;
@@ -27,6 +28,7 @@ public final class AstraGLSurfaceView extends GLSurfaceView implements GLSurface
 
     public AstraGLSurfaceView(Context context) {
         super(context);
+        AstraProjectBootstrap.apply(engine);
         this.density = context.getResources().getDisplayMetrics().density;
 
         setEGLContextClientVersion(3);

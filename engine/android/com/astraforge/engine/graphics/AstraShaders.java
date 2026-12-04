@@ -134,7 +134,7 @@ public final class AstraShaders {
         "    vec4 wp = u_Model * vec4(pos, 1.0);\n" +
         "    v_WorldPos = wp.xyz;\n" +
         "    v_LocalPos = pos;\n" +
-        "    v_WorldNormal = normalize(mat3(u_Model) * nrm);\n" +
+        "    v_WorldNormal = normalize(transpose(inverse(mat3(u_Model))) * nrm);\n" +
         "    v_UV = a_TexCoord;\n" +
         "    vec4 clip = u_MVP * vec4(pos, 1.0);\n" +
         "    clip.xy += u_JitterOffset * clip.w;\n" +
@@ -458,8 +458,8 @@ public final class AstraShaders {
         "            float roomHash = hash31(floor(vec3(wGrid, 1.0)));\n" +
         "            if (winMask > 0.5) {\n" +
         "                // Architectural Reflective Curtain-Wall Window Glass + Interior Depth\n" +
-        "                metal = 0.15; rough = 0.065;\n" +
-        "                vec2 mullionBevel = (smoothstep(0.78, 0.84, wCell) - smoothstep(0.22, 0.16, wCell)) * 0.14;\n" +
+        "                metal = 0.0; rough = 0.035;\n" +
+        "                vec2 mullionBevel = (smoothstep(0.78, 0.84, wCell) - (1.0 - smoothstep(0.16, 0.22, wCell))) * 0.14;\n" +
         "                N = normalize(geomN + vec3(mullionBevel.x * geomN.z, mullionBevel.y, -mullionBevel.x * geomN.x));\n" +
         "                if (u_PatternType == 9) {\n" +
         "                    vec3 neonCol = roomHash > 0.55 ? vec3(0.12, 0.78, 0.98) : vec3(0.98, 0.42, 0.22);\n" +
@@ -1044,7 +1044,9 @@ public final class AstraShaders {
         "    }\n" +
         "\n" +
         "    if (u_FlareStrength > 0.01) {\n" +
-        "        c += evalLensFlare(v_UV, u_SunScreenPos.xy, vec3(1.0, 0.90, 0.72), u_SunScreenPos.z * u_FlareStrength * 0.55);\n" +
+        "        vec3 sunSample = texture(u_SceneTex, clamp(u_SunScreenPos.xy, vec2(0.001), vec2(0.999))).rgb;\n" +
+        "        float sunVisibility = smoothstep(0.55, 1.10, max(sunSample.r, max(sunSample.g, sunSample.b))) * step(0.0, u_SunScreenPos.x) * step(u_SunScreenPos.x, 1.0) * step(0.0, u_SunScreenPos.y) * step(u_SunScreenPos.y, 1.0);\n" +
+        "        c += evalLensFlare(v_UV, u_SunScreenPos.xy, vec3(1.0, 0.90, 0.72), u_SunScreenPos.z * sunVisibility * u_FlareStrength * 0.55);\n" +
         "        c += evalLensFlare(v_UV, u_FlashScreenPos.xy, vec3(1.0, 0.74, 0.40), clamp(u_FlashScreenPos.z * 0.14, 0.0, 1.4) * u_FlareStrength);\n" +
         "    }\n" +
         "\n" +

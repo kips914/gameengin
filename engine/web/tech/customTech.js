@@ -2,7 +2,7 @@
  * AstraForge 3D Unified Engine — Custom Proprietary Technology Suite (v2.1.0 & v3.0.0)
  *  - LiteRay™ (Minimal CPU-Light Ray Tracing with 12-Proxy Importance Culling)
  *  - AstraSR™ (Spatial-Temporal Super Resolution — Custom DLSS Analogue: Quality/Balanced/Perf/UltraPerf)
- *  - ChronoFrame™ (Optical-Flow Motion-Compensated Frame Generation: 1x / 2x / 3x FPS)
+ *  - ChronoFrame™ (experimental screen-space interpolation)
  *  - HyperOpt™ 3.0 (6-Plane Frustum Culling + Dynamic Scale + Auto-LOD + Phone/PC Platform Adaptation)
  *  - NanoGI™ & MicroShadow™
  */
@@ -30,8 +30,8 @@ export const ASTRASR_MODES = ASTRASR_MODES_1_5;
 
 export const CHRONOFRAME_MODES = [
   { id: 0, name: 'Выкл (1× Нативный)', multiplier: 1 },
-  { id: 1, name: 'ChronoFrame™ 2× (Генерация)', multiplier: 2 },
-  { id: 2, name: 'ChronoFrame™ 3× (Мульти-кадр)', multiplier: 3 }
+  { id: 1, name: 'ChronoFrame™ 2× (эксперимент)', multiplier: 2 },
+  { id: 2, name: 'ChronoFrame™ 3× (эксперимент)', multiplier: 3 }
 ];
 
 function halton(index, base) {
@@ -194,15 +194,14 @@ export class AstraSRTech {
 }
 
 /**
- * ChronoFrame™ — Motion-Compensated Optical-Flow Frame Generation (v3.0)
- * Computes camera & scene motion vectors and synthesizes interpolated intermediate frames
- * on the GPU using neighborhood-clamped optical flow between previous & current FBOs.
+ * ChronoFrame™ estimates global camera movement. The Web Studio scheduler can
+ * present experimental interpolated frames; this is not per-object optical flow.
  */
 export class ChronoFrameTech {
   constructor() {
     this.id = 'chronoframe';
-    this.name = 'ChronoFrame™ (Генерация кадров 2×–3×)';
-    this.mode = 1; // Default in v3.0: 2x Frame Generation!
+    this.name = 'ChronoFrame™ (экспериментальная интерполяция)';
+    this.mode = 0; // Interpolation is opt-in; it introduces latency.
     this.prevYaw = 0.48;
     this.prevPitch = 0.34;
     this.prevDist = 4.15;
@@ -234,7 +233,7 @@ export class ChronoFrameTech {
     this.motionVecX = Math.max(-0.08, Math.min(0.08, dyaw * 0.45));
     this.motionVecY = Math.max(-0.08, Math.min(0.08, -dpitch * 0.45));
     this.subFramePhase = mult > 1 ? ((this.subFramePhase + 1) % mult) : 0;
-    this.generatedFramesPerSec = Math.round(engine.profiler.fps * mult);
+    // Presentation FPS is measured by FrameScheduler, never inferred from this multiplier.
     this.lastCpuMs = performance.now() - t0;
   }
 
@@ -250,6 +249,8 @@ export class HyperOptTech {
     this.name = 'HyperOpt™ 3.0 (Фрустум-отсечение + Авто-LOD + Адаптация)';
     this.enabled = true;
     this.frustumCullingEnabled = true;
+    this.forceCulling = false;
+    this.forceSleep = false;
     this.manualMaxScale = 1.0;
     this.dynamicScale = 0.78;
     this.recommendedLod = 0;
@@ -312,7 +313,7 @@ export class HyperOptTech {
   }
 
   isSphereInFrustum(x, y, z, radius) {
-    if (!this.enabled || !this.frustumCullingEnabled) return true;
+    if ((!this.enabled && !this.forceCulling) || !this.frustumCullingEnabled) return true;
     const p = this._planes;
     for (let i = 0; i < 24; i += 4) {
       if (p[i] * x + p[i + 1] * y + p[i + 2] * z + p[i + 3] < -radius) {
@@ -324,7 +325,7 @@ export class HyperOptTech {
 
   onUpdate(engine, dt) {
     const t0 = performance.now();
-    engine.physics.sleepOptimizationEnabled = this.enabled;
+    engine.physics.sleepOptimizationEnabled = this.enabled || this.forceSleep;
     this.extractFrustumPlanes(engine.camera.vp);
 
     const srCfg = (engine.engineVersion === '3.0.0' && engine.astraSR)

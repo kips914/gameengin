@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reproducible Windows 64-bit Standalone PC Benchmark Builder (AstraForge3D-PC-Benchmark.exe)
+# Reproducible Windows 64-bit Standalone PC Studio Builder (AstraForge3D-Studio-PC.exe)
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -20,19 +20,26 @@ echo "[1/4] Generating multi-DPI Windows application icon (pc-benchmark/astrafor
 python3 "$ROOT_DIR/pc-benchmark/generate_icon.py"
 
 echo "[2/4] Compiling Windows resource manifest & version metadata (.rc -> .res)..."
-WORK_RES="/tmp/astraforge-pc-bench.res"
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/astraforge-pc-XXXXXX")"
+trap 'rm -rf "$WORK_DIR"' EXIT
+WORK_RES="$WORK_DIR/astraforge.res"
 (
   cd "$ROOT_DIR/pc-benchmark"
   "${ZIG_CMD[@]}" rc -- astraforge.rc "$WORK_RES"
 )
 
-echo "[3/4] Cross-compiling standalone 64-bit Windows OpenGL 3.3 Benchmark (AstraForge3D-PC-Benchmark.exe)..."
-OUT_EXE="$ROOT_DIR/AstraForge3D-PC-Benchmark.exe"
-"${ZIG_CMD[@]}" c++ -target x86_64-windows-gnu -std=c++17 -O3 -s -fno-exceptions -fno-rtti \
-  "$ROOT_DIR/pc-benchmark/AstraForgeBenchmark.cpp" "$WORK_RES" \
+PROJECT_ARGS=()
+if [ -n "${ASTRA_PROJECT_HEADER:-}" ]; then
+  PROJECT_ARGS=(-DASTRA_PROJECT_BUILD -include "$ASTRA_PROJECT_HEADER")
+fi
+
+echo "[3/4] Cross-compiling standalone 64-bit Windows OpenGL 3.3 Studio (AstraForge3D-Studio-PC.exe)..."
+OUT_EXE="$ROOT_DIR/AstraForge3D-Studio-PC.exe"
+"${ZIG_CMD[@]}" c++ "${PROJECT_ARGS[@]}" -target x86_64-windows-gnu -std=c++17 -O3 -s -fno-exceptions -fno-rtti \
+  "$ROOT_DIR/pc-benchmark/AstraForgePCStudio.cpp" "$WORK_RES" \
   -o "$OUT_EXE" \
-  -Wl,--subsystem,windows -lopengl32 -lgdi32 -luser32 -lwinmm
-rm -f "$ROOT_DIR/AstraForgeBenchmark.lib" "$ROOT_DIR/AstraForge3D-PC-Benchmark.lib" "$WORK_RES"
+  -Wl,--subsystem,windows -lopengl32 -lgdi32 -luser32 -lwinmm -lcomdlg32
+rm -f "$ROOT_DIR/AstraForgePCStudio.lib" "$ROOT_DIR/AstraForge3D-Studio-PC.lib" "$WORK_RES"
 
 echo "[4/4] Verifying PE32+ x86_64 header, discrete GPU exports & zero non-OS DLL dependencies..."
 objdump -f "$OUT_EXE"

@@ -573,7 +573,7 @@ export class AstraForgeEngine {
     return this.hero;
   }
 
-  step(dt) {
+  step(dt, presentAlpha=1) {
     this.elapsedSec += dt;
     this._updateDesktopWasdCamera(dt);
 
@@ -625,13 +625,15 @@ export class AstraForgeEngine {
     this.spinVelX *= decay;
     this.spinVelY *= decay;
 
-    this.physics.step(dt, this.elapsedSec);
+    if (this.physics.fixedStepEnabled) this.physics.advance(dt, this.elapsedSec);
+    else this.physics.step(dt, this.elapsedSec);
     for (const e of this.entities) {
       if (e.rigidBody && !e.rigidBody.isKinematic) {
         e.position.copyFrom(e.rigidBody.position);
         e.rotation.copyFrom(e.rigidBody.rotation);
       }
     }
+    if (this.projectAnimation) this.projectAnimation.update(dt);
     this.trafficManager.update(dt, this.elapsedSec);
     this.effectsLibrary.update(dt, this);
 
@@ -672,7 +674,7 @@ export class AstraForgeEngine {
       this.chronoFrame.lastCpuMs +
       this.trafficManager.lastCpuMs;
 
-    this.renderer.render(this, sw, sh);
+    const generated = this.renderer.render(this, sw, sh, presentAlpha);
     this.profiler.record(
       dt,
       this.physics.lastStepMs,
@@ -682,5 +684,6 @@ export class AstraForgeEngine {
       this.renderer.fboW,
       this.renderer.fboH
     );
+    return generated;
   }
 }

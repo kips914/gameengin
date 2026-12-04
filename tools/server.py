@@ -18,7 +18,7 @@ class AstraHandler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         if self.path in ("/", "/index.html"):
             self.send_response(302)
-            self.send_header("Location", "/studio/index.html")
+            self.send_header("Location", "/visual-editor/index.html" if os.environ.get("ASTRA_EDITOR_START") == "1" else "/studio/index.html")
             self.end_headers()
             return
         super().do_GET()
@@ -42,7 +42,7 @@ def main() -> None:
     root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
     os.chdir(root)
     with ReusableTCPServer(("0.0.0.0", port), AstraHandler) as httpd:
-        print(f"AstraForge 3D Studio listening on http://0.0.0.0:{port}/studio/index.html", flush=True)
+        print(f"AstraForge 3D listening on port {port}", flush=True)
         httpd.serve_forever()
 
 

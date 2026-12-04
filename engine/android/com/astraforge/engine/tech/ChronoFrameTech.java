@@ -4,12 +4,12 @@ import com.astraforge.engine.core.AstraEngine;
 import com.astraforge.engine.graphics.ShaderProgram;
 
 /**
- * ChronoFrame™ — Motion-Compensated Optical-Flow Frame Generation (1x / 2x / 3x FPS).
+ * ChronoFrame compatibility stub: generated frames are not implemented on Android.
  */
 public final class ChronoFrameTech implements CustomTechModule {
     public static final String ID = "chronoframe";
 
-    private int multiplier = 2; // Default in v3.0: 2x Frame Generation
+    private int multiplier = 1; // Android does not yet synthesize extra presentation frames
     private float prevYaw = 0.48f;
     private float prevPitch = 0.34f;
     public float motionVecX = 0f;
@@ -18,16 +18,16 @@ public final class ChronoFrameTech implements CustomTechModule {
 
     public String getId() { return ID; }
     public String getDisplayName() { return "ChronoFrame™ (Генерация кадров)"; }
-    public String getDescription() { return "Оптический поток + компенсация движения камеры (2x–3x FPS)."; }
+    public String getDescription() { return "Промежуточные кадры пока доступны только в Web."; }
     public boolean isEnabled() { return multiplier > 1; }
-    public void setEnabled(boolean enabled) { this.multiplier = enabled ? 2 : 1; }
+    public void setEnabled(boolean enabled) { this.multiplier = 1; }
 
     public int getMultiplier(boolean isV3) {
         return isV3 ? multiplier : 1;
     }
 
     public void setMultiplier(int mult) {
-        this.multiplier = Math.max(1, Math.min(3, mult));
+        this.multiplier = 1; // No generated frames on Android yet.
     }
 
     public void onFrameUpdate(AstraEngine engine, float dt) {

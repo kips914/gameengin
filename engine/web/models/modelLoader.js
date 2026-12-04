@@ -10,13 +10,15 @@ export const ANIM_MODES = [
   { id: 2, name: 'Турбо-Вращение (Showcase)' },
   { id: 3, name: 'Прыжковый Марш (Walk/Hop)' },
   { id: 4, name: 'Био-Изгиб Скелета (GPU Skin)' },
-  { id: 5, name: 'Ключи Модели (FBX / JSON Track)' }
+  { id: 5, name: 'Ключи модели (JSON Track)' }
 ];
 
 /** Normalizes raw triangle soup or indexed positions/normals/uvs into an interleaved stride-32 buffer. */
 function finalizeMeshData(positions, normals, uvs, triIndices, formatLabel = 'MESH', animations = null) {
   const vCount = (positions.length / 3) | 0;
-  if (vCount === 0 || triIndices.length < 3) {
+  if (vCount === 0 || positions.length % 3 || triIndices.length < 3 || triIndices.length % 3 ||
+      !positions.every(Number.isFinite) || !triIndices.every(i => Number.isInteger(i) && i >= 0 && i < vCount) ||
+      (normals && !normals.every(Number.isFinite)) || (uvs && !uvs.every(Number.isFinite))) {
     throw new Error(`Пустая или повреждённая геометрия (${formatLabel})`);
   }
 
@@ -33,6 +35,7 @@ function finalizeMeshData(positions, normals, uvs, triIndices, formatLabel = 'ME
   const cy = (minY + maxY) * 0.5;
   const cz = (minZ + maxZ) * 0.5;
   const maxSpan = Math.max(1e-5, maxX - minX, maxY - minY, maxZ - minZ);
+  if (![cx, cy, cz, maxSpan].every(Number.isFinite)) throw new Error(`Чрезмерный диапазон координат (${formatLabel})`);
   const normScale = 1.36 / maxSpan;
 
   for (let i = 0; i < positions.length; i += 3) {
@@ -82,6 +85,7 @@ function finalizeMeshData(positions, normals, uvs, triIndices, formatLabel = 'ME
     }
   }
 
+  if (!interleaved.every(Number.isFinite)) throw new Error(`Значения геометрии вне диапазона float32 (${formatLabel})`);
   const use32Bit = vCount > 65530;
   const idxBuffer = use32Bit ? new Uint32Array(triIndices) : new Uint16Array(triIndices);
   const triCount = (triIndices.length / 3) | 0;
@@ -95,7 +99,10 @@ function finalizeMeshData(positions, normals, uvs, triIndices, formatLabel = 'ME
     wireIndices[w + 4] = c; wireIndices[w + 5] = a;
   }
 
+  let boundingRadius = 0;
+  for (let i = 0; i < positions.length; i += 3) boundingRadius = Math.max(boundingRadius, Math.hypot(positions[i], positions[i+1], positions[i+2]));
   return {
+    boundingRadius,
     vertices: interleaved,
     indices: idxBuffer,
     wireIndices,
@@ -107,74 +114,91 @@ function finalizeMeshData(positions, normals, uvs, triIndices, formatLabel = 'ME
   };
 }
 
+/** Ear clipping in the polygon's dominant plane; reject unsupported degenerate faces. */
+function triangulateObjFace(poly, positions, line, output) {
+  if (poly.length === 3) { output.push(...poly); return; }
+  if (poly.length > 128) throw Error(`OBJ: грань больше 128 вершин в строке ${line}; триангулируйте модель заранее`);
+  let nx=0,ny=0,nz=0;
+  for(let i=0;i<poly.length;i++) {
+    const a=poly[i]*3,b=poly[(i+1)%poly.length]*3;
+    const x=positions[a],y=positions[a+1],z=positions[a+2],X=positions[b],Y=positions[b+1],Z=positions[b+2];
+    nx+=(y-Y)*(z+Z);ny+=(z-Z)*(x+X);nz+=(x-X)*(y+Y);
+  }
+  if(![nx,ny,nz].every(Number.isFinite)) throw Error(`OBJ: чрезмерный диапазон грани в строке ${line}`);
+  const axis=Math.abs(nx)>=Math.abs(ny) && Math.abs(nx)>=Math.abs(nz) ? 0 : (Math.abs(ny)>=Math.abs(nz) ? 1 : 2);
+  const points=poly.map(index=>{const n=index*3;return axis===0?[positions[n+1],positions[n+2]]:axis===1?[positions[n],positions[n+2]]:[positions[n],positions[n+1]];});
+  const minX=Math.min(...points.map(p=>p[0])), minY=Math.min(...points.map(p=>p[1]));
+  const span=Math.max(Math.max(...points.map(p=>p[0]))-minX, Math.max(...points.map(p=>p[1]))-minY);
+  if (!Number.isFinite(span) || span<=0) throw Error(`OBJ: вырожденная грань в строке ${line}`);
+  for(const p of points) { p[0]=(p[0]-minX)/span;p[1]=(p[1]-minY)/span; }
+  const cross=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+  let area=0;for(let i=0;i<points.length;i++)area+=points[i][0]*points[(i+1)%points.length][1]-points[(i+1)%points.length][0]*points[i][1];
+  if(!Number.isFinite(area) || Math.abs(area)<1e-12) throw Error(`OBJ: вырожденная грань в строке ${line}`);
+  const sign=Math.sign(area), remaining=poly.map((_,i)=>i), triangles=[];
+  while(remaining.length>3) {
+    let found=false;
+    for(let j=0;j<remaining.length;j++) {
+      const ia=remaining[(j+remaining.length-1)%remaining.length],ib=remaining[j],ic=remaining[(j+1)%remaining.length];
+      const a=points[ia],b=points[ib],c=points[ic];
+      if(sign*cross(a,b,c)<=1e-12)continue;
+      let occupied=false;
+      for(const id of remaining) {
+        if(id===ia||id===ib||id===ic)continue;
+        const p=points[id];
+        if(sign*cross(a,b,p)>=-1e-12 && sign*cross(b,c,p)>=-1e-12 && sign*cross(c,a,p)>=-1e-12) {occupied=true;break;}
+      }
+      if(occupied)continue;
+      triangles.push(poly[ia],poly[ib],poly[ic]); remaining.splice(j,1);found=true;break;
+    }
+    if(!found) throw Error(`OBJ: невозможно триангулировать грань в строке ${line}; проверьте пересечения и вырождение`);
+  }
+  triangles.push(...remaining.map(i=>poly[i])); output.push(...triangles);
+}
+
 /** 1. Wavefront .OBJ Parser (supports triangles, quads, n-gons, negative indices, normals & UVs) */
 export function parseObjModel(text) {
-  const rawPos = [];
-  const rawUV = [];
-  const rawNorm = [];
-
-  const outPos = [];
-  const outNorm = [];
-  const outUV = [];
-  const outIdx = [];
-  const vertMap = new Map();
-
-  const lines = text.split(/\r?\n/);
-  for (let l = 0; l < lines.length; l++) {
-    const line = lines[l].trim();
-    if (!line || line.charCodeAt(0) === 35) continue;
-    const parts = line.split(/\s+/);
-    const cmd = parts[0];
-    if (cmd === 'v' && parts.length >= 4) {
-      rawPos.push(+parts[1], +parts[2], +parts[3]);
-    } else if (cmd === 'vt' && parts.length >= 3) {
-      rawUV.push(+parts[1], +parts[2]);
-    } else if (cmd === 'vn' && parts.length >= 4) {
-      rawNorm.push(+parts[1], +parts[2], +parts[3]);
-    } else if (cmd === 'f' && parts.length >= 4) {
-      const poly = [];
-      const vTotal = rawPos.length / 3;
-      const vtTotal = rawUV.length / 2;
-      const vnTotal = rawNorm.length / 3;
-
-      for (let k = 1; k < parts.length; k++) {
-        const key = parts[k];
-        let idx = vertMap.get(key);
-        if (idx === undefined) {
-          const segs = key.split('/');
-          let vi = parseInt(segs[0], 10);
-          vi = vi < 0 ? vTotal + vi : vi - 1;
-          const pBase = Math.max(0, vi) * 3;
-          outPos.push(rawPos[pBase] || 0, rawPos[pBase + 1] || 0, rawPos[pBase + 2] || 0);
-
-          if (segs[1]) {
-            let ti = parseInt(segs[1], 10);
-            ti = ti < 0 ? vtTotal + ti : ti - 1;
-            const tBase = Math.max(0, ti) * 2;
-            outUV.push(rawUV[tBase] || 0, rawUV[tBase + 1] || 0);
-          } else {
-            outUV.push((rawPos[pBase] || 0) * 0.5 + 0.5, (rawPos[pBase + 1] || 0) * 0.5 + 0.5);
-          }
-
-          if (segs[2]) {
-            let ni = parseInt(segs[2], 10);
-            ni = ni < 0 ? vnTotal + ni : ni - 1;
-            const nBase = Math.max(0, ni) * 3;
-            outNorm.push(rawNorm[nBase] || 0, rawNorm[nBase + 1] || 1, rawNorm[nBase + 2] || 0);
-          }
-          idx = (outPos.length / 3) - 1;
-          vertMap.set(key, idx);
+  if (typeof text !== 'string') throw new Error('OBJ должен быть текстом');
+  const rawPos=[], rawUV=[], rawNorm=[], outPos=[], outUV=[], outNorm=[], outIdx=[];
+  const vertMap=new Map(); let allNormals=true;
+  function number(s,line) { const n=Number(s); if(s === undefined || !Number.isFinite(n)) throw Error(`OBJ: неверное число в строке ${line}`); return n; }
+  function resolve(s,total,line,kind) {
+    if (!/^-?\d+$/.test(s)) throw Error(`OBJ: неверный индекс ${kind} в строке ${line}`);
+    const raw=Number(s), n=raw<0 ? total+raw : raw-1;
+    if (!Number.isSafeInteger(raw) || raw===0 || n<0 || n>=total) throw Error(`OBJ: индекс ${kind} вне диапазона в строке ${line}`);
+    return n;
+  }
+  const lines=text.replace(/^\uFEFF/,'').split(/\r?\n/);
+  for (let l=0;l<lines.length;l++) {
+    const line=lines[l].split('#',1)[0].trim(); if(!line)continue;
+    const parts=line.split(/\s+/), cmd=parts[0], row=l+1;
+    if (cmd==='v') rawPos.push(number(parts[1],row),number(parts[2],row),number(parts[3],row));
+    else if(cmd==='vt') rawUV.push(number(parts[1],row),number(parts[2],row));
+    else if(cmd==='vn') rawNorm.push(number(parts[1],row),number(parts[2],row),number(parts[3],row));
+    else if(cmd==='f') {
+      if(parts.length<4)throw Error(`OBJ: грань без трёх вершин в строке ${row}`);
+      const poly=[];
+      for(const token of parts.slice(1)) {
+        const seg=token.split('/'); if(seg.length>3)throw Error(`OBJ: неверная грань в строке ${row}`);
+        const vi=resolve(seg[0],rawPos.length/3,row,'v');
+        const ti=seg[1] ? resolve(seg[1],rawUV.length/2,row,'vt') : -1;
+        const ni=seg[2] ? resolve(seg[2],rawNorm.length/3,row,'vn') : -1;
+        if(ni<0) allNormals=false;
+        // Resolve relative indices before deduplication: the same '-1' can mean different vertices later.
+        const key=`${vi}/${ti}/${ni}`; let idx=vertMap.get(key);
+        if(idx===undefined) {
+          idx=outPos.length/3;vertMap.set(key,idx);
+          const p=vi*3;outPos.push(rawPos[p],rawPos[p+1],rawPos[p+2]);
+          if(ti>=0)outUV.push(rawUV[ti*2],rawUV[ti*2+1]);
+          else outUV.push(rawPos[p]*.5+.5,rawPos[p+1]*.5+.5);
+          if(ni>=0)outNorm.push(rawNorm[ni*3],rawNorm[ni*3+1],rawNorm[ni*3+2]);
+          else outNorm.push(0,0,0);
         }
         poly.push(idx);
       }
-      for (let t = 1; t < poly.length - 1; t++) {
-        outIdx.push(poly[0], poly[t], poly[t + 1]);
-      }
+      triangulateObjFace(poly,outPos,row,outIdx);
     }
   }
-
-  const hasNormals = outNorm.length === outPos.length;
-  return finalizeMeshData(outPos, hasNormals ? outNorm : null, outUV, outIdx, 'OBJ');
+  return finalizeMeshData(outPos, allNormals ? outNorm : null, outUV, outIdx, 'OBJ');
 }
 
 /** 2. Universal .JSON 3D Model & Keyframe Animation Parser (AstraForge JSON & Three.js BufferGeometry) */
@@ -213,6 +237,10 @@ function triangulateFbxPolygons(rawVerts, polyVertexIndex, rawNormals, rawUVs) {
   const outUV = [];
   const outIdx = [];
 
+  if (!rawVerts || rawVerts.length % 3 || !rawVerts.length || !rawVerts.every(Number.isFinite) ||
+      !polyVertexIndex || !polyVertexIndex.length || !polyVertexIndex.every(Number.isInteger) ||
+      (rawNormals && !rawNormals.every(Number.isFinite)) || (rawUVs && !rawUVs.every(Number.isFinite)))
+    throw Error('FBX: повреждённые массивы геометрии');
   let poly = [];
   let wedgeCounter = 0;
   const hasPerWedgeNorm = rawNormals && rawNormals.length >= polyVertexIndex.length * 3;
@@ -224,7 +252,8 @@ function triangulateFbxPolygons(rawVerts, polyVertexIndex, rawNormals, rawUVs) {
     const isEnd = rawIdx < 0;
     const vIdx = isEnd ? (~rawIdx) : rawIdx;
 
-    const pBase = Math.max(0, vIdx) * 3;
+    if (vIdx < 0 || vIdx >= rawVerts.length / 3) throw Error('FBX: индекс вершины вне диапазона');
+    const pBase = vIdx * 3;
     const newIdx = (outPos.length / 3) | 0;
     outPos.push(rawVerts[pBase] || 0, rawVerts[pBase + 1] || 0, rawVerts[pBase + 2] || 0);
 
@@ -244,12 +273,14 @@ function triangulateFbxPolygons(rawVerts, polyVertexIndex, rawNormals, rawUVs) {
     wedgeCounter++;
 
     if (isEnd) {
+      if (poly.length < 3) throw Error('FBX: грань без трёх вершин');
       for (let t = 1; t < poly.length - 1; t++) {
         outIdx.push(poly[0], poly[t], poly[t + 1]);
       }
       poly.length = 0;
     }
   }
+  if (poly.length) throw Error('FBX: незавершённая грань');
   return finalizeMeshData(outPos, outNorm.length === outPos.length ? outNorm : null, outUV, outIdx, 'FBX');
 }
 
@@ -260,17 +291,20 @@ function extractAsciiFbxArray(text, tagName) {
   return m[1].trim().split(/\s*,\s*/).map(Number);
 }
 
-async function decompressBytes(u8) {
-  if (typeof DecompressionStream === 'undefined') {
-    throw new Error('DecompressionStream unavailable');
-  }
-  const ds = new DecompressionStream('deflate');
-  const writer = ds.writable.getWriter();
-  writer.write(u8);
-  writer.close();
-  const resp = new Response(ds.readable);
-  const ab = await resp.arrayBuffer();
-  return new Uint8Array(ab);
+async function decompressBytes(u8, expectedSize) {
+  if (typeof DecompressionStream === 'undefined') throw new Error('DecompressionStream unavailable');
+  const reader=new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
+  const chunks=[];let total=0;
+  try {
+    for (;;) {
+      const {value,done}=await reader.read();if(done)break;
+      total+=value.byteLength;
+      if(total>expectedSize) { await reader.cancel();throw Error('FBX: распакованный массив превышает размер'); }
+      chunks.push(value);
+    }
+  } finally { reader.releaseLock(); }
+  if(total!==expectedSize)throw Error('FBX: неверный размер распакованного массива');
+  const out=new Uint8Array(total);let offset=0;for(const part of chunks){out.set(part,offset);offset+=part.length;}return out;
 }
 
 /** 3. Autodesk .FBX Parser (supports BOTH ASCII .fbx AND Binary Kaydara .fbx v7000-7700+) */
@@ -288,23 +322,13 @@ export async function parseFbxModel(arrayBuffer) {
     }
     const norms = extractAsciiFbxArray(text, 'Normals');
     const uvs = extractAsciiFbxArray(text, 'UV');
-    const keyVals = extractAsciiFbxArray(text, 'KeyValueFloat');
+    // FBX curves need connections, axes and timing; never invent animation from raw values.
     const mesh = triangulateFbxPolygons(verts, polyIdx, norms, uvs);
-    if (keyVals && keyVals.length >= 3) {
-      mesh.animations = [{
-        name: 'FBX KeyCurve',
-        duration: 2.4,
-        keyframes: [
-          { t: 0.0, pos: [0, 0, 0], rotY: 0, scale: 1.0 },
-          { t: 1.2, pos: [0, Math.min(0.6, Math.abs(keyVals[0]) * 0.1 + 0.25), 0], rotY: Math.PI, scale: 1.08 },
-          { t: 2.4, pos: [0, 0, 0], rotY: Math.PI * 2, scale: 1.0 }
-        ]
-      }];
-    }
     return mesh;
   }
 
   // Binary Kaydara FBX Path (v7000..7700+)
+  if (u8.byteLength < 27) throw Error('FBX: неполный бинарный заголовок');
   const dv = new DataView(arrayBuffer);
   const version = dv.getUint32(23, true);
   const is64 = version >= 7500;
@@ -315,7 +339,8 @@ export async function parseFbxModel(arrayBuffer) {
   let foundNormals = null;
   let foundUVs = null;
 
-  async function readPropArray(pos) {
+  async function readPropArray(pos, limit) {
+    if (pos+13>limit) throw Error('FBX: неполный заголовок массива');
     const typeCode = String.fromCharCode(u8[pos]);
     pos += 1;
     if (typeCode === 'd' || typeCode === 'f' || typeCode === 'i' || typeCode === 'l') {
@@ -323,10 +348,13 @@ export async function parseFbxModel(arrayBuffer) {
       const encoding = dv.getUint32(pos + 4, true);
       const compLen = dv.getUint32(pos + 8, true);
       pos += 12;
+      const itemSize = typeCode === 'd' || typeCode === 'l' ? 8 : 4;
+      const expectedSize = arrLen * itemSize;
+      if (expectedSize > 32*1024*1024 || pos + compLen > limit || (encoding !== 0 && encoding !== 1))
+        throw Error('FBX: некорректный размер или кодировка массива');
       let rawBytes = u8.subarray(pos, pos + compLen);
-      if (encoding === 1) {
-        rawBytes = await decompressBytes(rawBytes);
-      }
+      if (encoding === 1) rawBytes = await decompressBytes(rawBytes, expectedSize);
+      else if (compLen !== expectedSize) throw Error('FBX: неверная длина массива');
       const rdv = new DataView(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
       const out = new Float64Array(arrLen);
       if (typeCode === 'd') {
@@ -343,10 +371,12 @@ export async function parseFbxModel(arrayBuffer) {
     return { val: null, next: pos };
   }
 
-  async function walkNodes(startOff, limitOff) {
+  async function walkNodes(startOff, limitOff, depth=0) {
+    if (depth > 64) throw Error('FBX: слишком глубокая вложенность');
     let cur = startOff;
     const headerZeroLen = is64 ? 25 : 13;
-    while (cur + headerZeroLen < limitOff) {
+    while (cur + headerZeroLen <= limitOff) {
+      const nodeStart=cur;
       let endOff, numProps, propListLen, nameLen;
       if (is64) {
         endOff = Number(dv.getBigUint64(cur, true));
@@ -362,12 +392,15 @@ export async function parseFbxModel(arrayBuffer) {
         cur += 13;
       }
       if (endOff === 0) break;
+      if (!Number.isSafeInteger(endOff) || !Number.isSafeInteger(numProps) || !Number.isSafeInteger(propListLen) ||
+          endOff <= nodeStart || endOff > limitOff || cur+nameLen > endOff || cur+nameLen+propListLen > endOff)
+        throw Error('FBX: некорректные границы узла');
       const name = new TextDecoder('ascii').decode(u8.subarray(cur, cur + nameLen));
       cur += nameLen;
 
       const propsEnd = cur + propListLen;
       if (numProps >= 1 && (name === 'Vertices' || name === 'PolygonVertexIndex' || name === 'Normals' || name === 'UV')) {
-        const res = await readPropArray(cur);
+        const res = await readPropArray(cur, propsEnd);
         if (res.val) {
           if (name === 'Vertices' && !foundVerts) foundVerts = res.val;
           else if (name === 'PolygonVertexIndex' && !foundPolys) foundPolys = res.val;
@@ -376,7 +409,7 @@ export async function parseFbxModel(arrayBuffer) {
         }
       }
       if (propsEnd < endOff) {
-        await walkNodes(propsEnd, endOff);
+        await walkNodes(propsEnd, endOff, depth+1);
       }
       cur = endOff;
     }
@@ -432,7 +465,7 @@ export function getBuiltInSampleModel(kind) {
   }
 
   if (kind === 'fbx_mechacore') {
-    // Genuine Autodesk ASCII .FBX Octa-Mecha Drone with KeyValueFloat animation curve!
+    // ASCII FBX geometry sample; no FBX animation is imported.
     const fbxSrc = `; FBX 7.4.0 project file
 Objects:  {
   Geometry: 1001, "Geometry::MechaCore", "Mesh" {
@@ -443,11 +476,11 @@ Objects:  {
          0,-0.85,0
     }
     PolygonVertexIndex: *72 {
-      a: 0,2,~1, 0,3,~2, 0,4,~3, 0,1,~4,
-         1,2,6,~5, 2,3,8,~7, 3,4,10,~9, 4,1,12,~11,
-         1,5,~12, 2,7,~6, 3,9,~8, 4,11,~10,
-         13,5,~6, 13,6,~7, 13,7,~8, 13,8,~9,
-         13,9,~10, 13,10,~11, 13,11,~12, 13,12,~5
+      a: 0,2,-2, 0,3,-3, 0,4,-4, 0,1,-5,
+         1,2,6,-6, 2,3,8,-8, 3,4,10,-10, 4,1,12,-12,
+         1,5,-13, 2,7,-7, 3,9,-9, 4,11,-11,
+         13,5,-7, 13,6,-8, 13,7,-9, 13,8,-10,
+         13,9,-11, 13,10,-12, 13,11,-13, 13,12,-6
     }
   }
   AnimationCurve: 2001, "AnimCurve::Hover", "" {
@@ -568,7 +601,7 @@ export class AnimationController {
         entity.rotation.copyFrom(this._tmpQ);
       }
     } else if (this.mode === 5 && this.clips.length > 0) {
-      // Keyframe Track Evaluation (FBX / JSON)
+      // Keyframe Track Evaluation (JSON)
       const clip = this.clips[0];
       const dur = Math.max(0.1, clip.duration || 2.0);
       const localT = t % dur;

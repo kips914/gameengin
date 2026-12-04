@@ -137,7 +137,7 @@ void main() {
   vec4 wp = u_Model * vec4(pos, 1.0);
   v_WorldPos = wp.xyz;
   v_LocalPos = pos;
-  v_WorldNormal = normalize(mat3(u_Model) * nrm);
+  v_WorldNormal = normalize(transpose(inverse(mat3(u_Model))) * nrm);
   v_UV = a_TexCoord;
   vec4 clip = u_MVP * vec4(pos, 1.0);
   clip.xy += u_JitterOffset * clip.w;
@@ -509,9 +509,9 @@ void main() {
       float winMask = step(0.16, wCell.x) * step(wCell.x, 0.84) * step(0.18, wCell.y) * step(wCell.y, 0.86);
       float roomHash = hash31(floor(vec3(wGrid, 1.0)));
       if (winMask > 0.5) {
-        metal = 0.15;
-        rough = 0.065;
-        vec2 mullionBevel = (smoothstep(0.78, 0.84, wCell) - smoothstep(0.22, 0.16, wCell)) * 0.14;
+        metal = 0.0;
+        rough = 0.035;
+        vec2 mullionBevel = (smoothstep(0.78, 0.84, wCell) - (1.0 - smoothstep(0.16, 0.22, wCell))) * 0.14;
         N = normalize(geomN + vec3(mullionBevel.x * geomN.z, mullionBevel.y, -mullionBevel.x * geomN.x));
         if (u_PatternType == 9) {
           vec3 neonCol = roomHash > 0.55 ? vec3(0.12, 0.78, 0.98) : vec3(0.98, 0.42, 0.22);
@@ -1192,7 +1192,10 @@ void main() {
 
   if (u_FlareStrength > 0.01) {
     if (u_SunScreenPos.z > 0.01) {
-      c += computeLensFlare(v_UV, u_SunScreenPos.xy, vec3(1.0, 0.90, 0.72), u_FlareStrength * u_SunScreenPos.z * 0.55);
+      vec2 sunUV = clamp(u_SunScreenPos.xy, vec2(0.001), vec2(0.999));
+      vec3 sunSample = texture(u_SceneTex, sunUV).rgb;
+      float sunVisibility = smoothstep(0.55, 1.10, max(sunSample.r, max(sunSample.g, sunSample.b))) * step(0.0, u_SunScreenPos.x) * step(u_SunScreenPos.x, 1.0) * step(0.0, u_SunScreenPos.y) * step(u_SunScreenPos.y, 1.0);
+      c += computeLensFlare(v_UV, u_SunScreenPos.xy, vec3(1.0, 0.90, 0.72), u_FlareStrength * u_SunScreenPos.z * sunVisibility * 0.55);
     }
     if (u_FlashScreenPos.z > 0.05) {
       c += computeLensFlare(v_UV, u_FlashScreenPos.xy, vec3(1.0, 0.74, 0.40), u_FlareStrength * min(1.4, u_FlashScreenPos.z * 0.14));

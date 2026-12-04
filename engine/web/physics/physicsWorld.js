@@ -194,6 +194,21 @@ export class RigidBody {
     this.updateAxesAndAABB();
   }
 
+  /** A conservative sphere proxy for an imported, normalized mesh (not a mesh collider). */
+  setSphereRadius(radius) {
+    if (this.shapeType !== 1 || !Number.isFinite(radius) || radius <= 0) throw new Error('Invalid sphere collider radius');
+    this.primRadius = this.primHalfHeight = this.boundingRadius = radius;
+    this.crossSectionArea = Math.PI * radius * radius;
+    // Keep the existing water convention but scale it with the collider volume.
+    this.displacedWaterMassKg = NEUTRAL_WATER_MASS_KG * 0.92 * (radius / 0.68) ** 3;
+    if (this.invMass > 0) {
+      const inertia = Math.max(1e-4, 0.4 * this.mass * radius * radius);
+      this.inertia.set(inertia,inertia,inertia);
+      this.invInertia.set(1/inertia,1/inertia,1/inertia);
+    }
+    this.updateAxesAndAABB();
+  }
+
   configureMass(mass, scale) {
     this.configureShapeAndMass(this.shapeType, mass, scale);
   }
@@ -443,6 +458,30 @@ const GRID_CELLS = GRID_DIM * GRID_DIM;
 const CELL_SIZE = 1.25;
 const GRID_HALF = (GRID_DIM * CELL_SIZE) * 0.5;
 
+// I^-1 in the body's rotated principal-axis frame, used by contact impulses.
+function inverseInertiaVector(b, x, y, z, out) {
+  const ax=b.axisX, ay=b.axisY, az=b.axisZ, ii=b.invInertia;
+  const lx=(x*ax.x+y*ax.y+z*ax.z)*ii.x;
+  const ly=(x*ay.x+y*ay.y+z*ay.z)*ii.y;
+  const lz=(x*az.x+y*az.y+z*az.z)*ii.z;
+  out.set(ax.x*lx+ay.x*ly+az.x*lz,ax.y*lx+ay.y*ly+az.y*lz,ax.z*lx+ay.z*ly+az.z*lz);
+}
+function contactAngularDenominator(b,r,x,y,z,tmp) {
+  const tx=r.y*z-r.z*y, ty=r.z*x-r.x*z, tz=r.x*y-r.y*x;
+  inverseInertiaVector(b,tx,ty,tz,tmp);
+  return tx*tmp.x+ty*tmp.y+tz*tmp.z;
+}
+function contactRelativeVelocity(a,b,ra,rb,out) {
+  out.set(b.linearVelocity.x+(b.angularVelocity.y*rb.z-b.angularVelocity.z*rb.y)-a.linearVelocity.x-(a.angularVelocity.y*ra.z-a.angularVelocity.z*ra.y),
+    b.linearVelocity.y+(b.angularVelocity.z*rb.x-b.angularVelocity.x*rb.z)-a.linearVelocity.y-(a.angularVelocity.z*ra.x-a.angularVelocity.x*ra.z),
+    b.linearVelocity.z+(b.angularVelocity.x*rb.y-b.angularVelocity.y*rb.x)-a.linearVelocity.z-(a.angularVelocity.x*ra.y-a.angularVelocity.y*ra.x));
+}
+function applyContactImpulse(b,r,x,y,z,sign,tmp) {
+  b.linearVelocity.x+=x*sign*b.invMass; b.linearVelocity.y+=y*sign*b.invMass; b.linearVelocity.z+=z*sign*b.invMass;
+  inverseInertiaVector(b,(r.y*z-r.z*y)*sign,(r.z*x-r.x*z)*sign,(r.x*y-r.y*x)*sign,tmp);
+  b.angularVelocity.x+=tmp.x; b.angularVelocity.y+=tmp.y; b.angularVelocity.z+=tmp.z;
+}
+
 export class PhysicsWorld {
   constructor() {
     this.bodies = [];
@@ -481,12 +520,19 @@ export class PhysicsWorld {
     this._nodeBodyIdx = new Int32Array(1024);
     this._nodeNext = new Int32Array(1024);
     this._pairStamp = new Int32Array(64 * 64);
+    this._frameForces = new Float64Array(0);
     this._stampId = 1;
+    this.fixedStepEnabled = false;
+    this.fixedStep = 1 / 60;
+    this.maxFixedSteps = 6;
+    this._accumulator = 0;
 
     this._tmpClosest = new Vec3();
     this._tmpNormal = new Vec3();
     this._tmpR1 = new Vec3();
     this._tmpR2 = new Vec3();
+    this._tmpContactInertia = new Vec3();
+    this._tmpContactVelocity = new Vec3();
     this._tmpSpinQ = new Quat();
   }
 
@@ -532,7 +578,28 @@ export class PhysicsWorld {
     this.impactEvents.push({ x, y, z, joules, speed, soundClass, isWater });
   }
 
+  /** Bounded fixed-timestep integration; avoids a render-rate dependent simulation. */
+  advance(dt, timeSec) {
+    if (!Number.isFinite(dt) || dt <= 0) return 0;
+    const h = this.fixedStep;
+    if (!Number.isFinite(h) || h <= 0 || h > 0.033) throw new Error('Invalid fixed physics timestep (must be at most 0.033 seconds)');
+    const maxSteps = Math.max(1, Math.min(32, this.maxFixedSteps | 0));
+    this._accumulator = Math.min(this._accumulator + dt, h * maxSteps);
+    const events = []; let elapsedMs = 0, steps = 0;
+    while (this._accumulator + 1e-10 >= h && steps < maxSteps) {
+      this._accumulator -= h;
+      this.step(h, timeSec - this._accumulator);
+      events.push(...this.impactEvents); elapsedMs += this.lastStepMs; steps++;
+    }
+    this.impactEvents = events.slice(0, this._maxImpactEventsPerStep);
+    this.lastStepMs = elapsedMs;
+    return steps;
+  }
+
+  resetAccumulator() { this._accumulator = 0; }
+
   step(dt, timeSec) {
+    if (!Number.isFinite(dt) || dt <= 0) return;
     const t0 = performance.now();
     this.impactEvents.length = 0;
     this.lastAeroDragForceN = 0;
@@ -549,7 +616,19 @@ export class PhysicsWorld {
     const windVy = this.windEnabled ? 0.35 * Math.sin(timeSec * 3.4) : 0;
     const windVz = this.windEnabled ? this.windSpeedMps * 0.42 * Math.cos(timeSec * 1.6) : 0;
 
+    // External forces persist across internal substeps; spring and buoyancy forces are recomputed.
+    if (this._frameForces.length < bodyCount * 6) this._frameForces = new Float64Array(bodyCount * 6);
+    for (let i=0; i<bodyCount; i++) {
+      const b=this.bodies[i], k=i*6;
+      this._frameForces[k]=b.forceAccum.x; this._frameForces[k+1]=b.forceAccum.y; this._frameForces[k+2]=b.forceAccum.z;
+      this._frameForces[k+3]=b.torqueAccum.x; this._frameForces[k+4]=b.torqueAccum.y; this._frameForces[k+5]=b.torqueAccum.z;
+    }
     for (let s = 0; s < steps; s++) {
+      for (let i=0;i<bodyCount;i++) {
+        const b=this.bodies[i], k=i*6;
+        b.forceAccum.set(this._frameForces[k],this._frameForces[k+1],this._frameForces[k+2]);
+        b.torqueAccum.set(this._frameForces[k+3],this._frameForces[k+4],this._frameForces[k+5]);
+      }
       for (const j of this.joints) j.solve(h);
 
       for (let i = 0; i < bodyCount; i++) {
@@ -690,6 +769,8 @@ export class PhysicsWorld {
       this._solveDynamicGridBroadphase(bodyCount);
     }
 
+    // Static and sleeping bodies also must not carry a stale force into the next frame.
+    for (const b of this.bodies) { b.forceAccum.set(0,0,0); b.torqueAccum.set(0,0,0); }
     this.cloth.step(clamped, timeSec);
 
     this.activeCount = 0;
@@ -727,26 +808,29 @@ export class PhysicsWorld {
     }
 
     const bound = this.arenaBounds;
+    let correctedWall = false;
     const extPosX = b.supportExtentAlong(1, 0, 0);
     if (b.position.x + extPosX > bound) {
-      b.position.x = bound - extPosX;
+      b.position.x = bound - extPosX; correctedWall = true;
       if (b.linearVelocity.x > 0) b.linearVelocity.x = -b.linearVelocity.x * b.restitution;
     }
     const extNegX = b.supportExtentAlong(-1, 0, 0);
     if (b.position.x - extNegX < -bound) {
-      b.position.x = -bound + extNegX;
+      b.position.x = -bound + extNegX; correctedWall = true;
       if (b.linearVelocity.x < 0) b.linearVelocity.x = -b.linearVelocity.x * b.restitution;
     }
     const extPosZ = b.supportExtentAlong(0, 0, 1);
     if (b.position.z + extPosZ > bound) {
-      b.position.z = bound - extPosZ;
+      b.position.z = bound - extPosZ; correctedWall = true;
       if (b.linearVelocity.z > 0) b.linearVelocity.z = -b.linearVelocity.z * b.restitution;
     }
     const extNegZ = b.supportExtentAlong(0, 0, -1);
     if (b.position.z - extNegZ < -bound) {
-      b.position.z = -bound + extNegZ;
+      b.position.z = -bound + extNegZ; correctedWall = true;
       if (b.linearVelocity.z < 0) b.linearVelocity.z = -b.linearVelocity.z * b.restitution;
     }
+    // Wall correction must be reflected in broadphase bounds in the same substep.
+    if (correctedWall) b.updateAxesAndAABB();
   }
 
   _solveStaticColliders(b, dt) {
@@ -895,7 +979,12 @@ export class PhysicsWorld {
       for (let cz = minCZ; cz <= maxCZ; cz++) {
         const rowOff = cz * GRID_DIM;
         for (let cx = minCX; cx <= maxCX; cx++) {
-          if (nodePtr >= this._nodeBodyIdx.length) break;
+          if (nodePtr >= this._nodeBodyIdx.length) {
+            const bodies = new Int32Array(this._nodeBodyIdx.length * 2);
+            const next = new Int32Array(this._nodeNext.length * 2);
+            bodies.set(this._nodeBodyIdx); next.set(this._nodeNext);
+            this._nodeBodyIdx = bodies; this._nodeNext = next;
+          }
           const cell = rowOff + cx;
           this._nodeBodyIdx[nodePtr] = i;
           this._nodeNext[nodePtr] = this._cellHeads[cell];
@@ -909,7 +998,7 @@ export class PhysicsWorld {
       this._pairStamp.fill(0);
       this._stampId = 1;
     }
-    const maxTrack = Math.min(n, 64);
+    if (this._pairStamp.length < n * n) this._pairStamp = new Int32Array(n * n);
 
     for (let cell = 0; cell < GRID_CELLS; cell++) {
       for (let pA = this._cellHeads[cell]; pA !== -1; pA = this._nodeNext[pA]) {
@@ -918,11 +1007,9 @@ export class PhysicsWorld {
         for (let pB = this._nodeNext[pA]; pB !== -1; pB = this._nodeNext[pB]) {
           const j = this._nodeBodyIdx[pB];
           const lo = Math.min(i, j), hi = Math.max(i, j);
-          if (hi < maxTrack) {
-            const pKey = lo * 64 + hi;
-            if (this._pairStamp[pKey] === this._stampId) continue;
-            this._pairStamp[pKey] = this._stampId;
-          }
+          const pKey = lo * n + hi;
+          if (this._pairStamp[pKey] === this._stampId) continue;
+          this._pairStamp[pKey] = this._stampId;
           const b = this.bodies[j];
           if ((a.invMass <= 0 && b.invMass <= 0) ||
               (this.sleepOptimizationEnabled && a.isSleeping && b.isSleeping)) continue;
@@ -966,8 +1053,11 @@ export class PhysicsWorld {
     const pen = (ra + rb) - projDist;
     if (pen <= 0) return;
 
-    a.wakeUp();
-    b.wakeUp();
+    // Do not reset sleep timers on every resting contact. Wake a sleeper only
+    // for an active dynamic contact or a substantial new overlap.
+    if (a.isSleeping && ((b.invMass > 0 && !b.isSleeping) || pen > 0.02)) a.wakeUp();
+    if (b.isSleeping && ((a.invMass > 0 && !a.isSleeping) || pen > 0.02)) b.wakeUp();
+    if ((a.isSleeping || a.invMass <= 0) && (b.isSleeping || b.invMass <= 0) && pen <= 0.02) return;
     const totalInvMass = a.invMass + b.invMass;
     if (totalInvMass <= 0) return;
 
@@ -982,46 +1072,38 @@ export class PhysicsWorld {
     a.computeContactOffset(nx, ny, nz, this._tmpR1);
     b.computeContactOffset(-nx, -ny, -nz, this._tmpR2);
 
-    const vaX = a.linearVelocity.x + (a.angularVelocity.y * this._tmpR1.z - a.angularVelocity.z * this._tmpR1.y);
-    const vaY = a.linearVelocity.y + (a.angularVelocity.z * this._tmpR1.x - a.angularVelocity.x * this._tmpR1.z);
-    const vaZ = a.linearVelocity.z + (a.angularVelocity.x * this._tmpR1.y - a.angularVelocity.y * this._tmpR1.x);
-
-    const vbX = b.linearVelocity.x + (b.angularVelocity.y * this._tmpR2.z - b.angularVelocity.z * this._tmpR2.y);
-    const vbY = b.linearVelocity.y + (b.angularVelocity.z * this._tmpR2.x - b.angularVelocity.x * this._tmpR2.z);
-    const vbZ = b.linearVelocity.z + (b.angularVelocity.x * this._tmpR2.y - b.angularVelocity.y * this._tmpR2.x);
-
-    const rvx = vbX - vaX, rvy = vbY - vaY, rvz = vbZ - vaZ;
-    const velAlongN = rvx * nx + rvy * ny + rvz * nz;
+    // Positional correction changes bounds even if the bodies are separating.
+    a.updateAxesAndAABB(); b.updateAxesAndAABB();
+    const contactA=this._tmpR1, contactB=this._tmpR2, tmp=this._tmpContactInertia;
+    const relative=this._tmpContactVelocity;
+    contactRelativeVelocity(a,b,contactA,contactB,relative);
+    let rvx=relative.x,rvy=relative.y,rvz=relative.z;
+    const velAlongN=rvx*nx+rvy*ny+rvz*nz;
     if (velAlongN > 0) return;
-
-    const e = -velAlongN > 0.65 ? Math.min(a.restitution, b.restitution) : 0;
-    const jImp = -(1.0 + e) * velAlongN / totalInvMass;
-
+    const denom=totalInvMass+contactAngularDenominator(a,contactA,nx,ny,nz,tmp)+contactAngularDenominator(b,contactB,nx,ny,nz,tmp);
+    if (denom < 1e-9) return;
+    const e = -velAlongN > 0.65 ? Math.min(a.restitution,b.restitution) : 0;
+    const jImp=-(1+e)*velAlongN/denom;
     if (-velAlongN > 0.90) {
-      const pairJ = 0.5 * (1.0 / totalInvMass) * velAlongN * velAlongN;
-      this._emitImpactEvent(
-        (a.position.x + b.position.x) * 0.5,
-        (a.position.y + b.position.y) * 0.5,
-        (a.position.z + b.position.z) * 0.5,
-        pairJ, -velAlongN, a.materialSoundClass, false
-      );
+      const pairJ=0.5*(1.0/totalInvMass)*velAlongN*velAlongN;
+      this._emitImpactEvent((a.position.x+b.position.x)*0.5,(a.position.y+b.position.y)*0.5,(a.position.z+b.position.z)*0.5,pairJ,-velAlongN,a.materialSoundClass,false);
     }
-
-    const ix = nx * jImp, iy = ny * jImp, iz = nz * jImp;
-    a.linearVelocity.x -= ix * a.invMass;
-    a.linearVelocity.y -= iy * a.invMass;
-    a.linearVelocity.z -= iz * a.invMass;
-    b.linearVelocity.x += ix * b.invMass;
-    b.linearVelocity.y += iy * b.invMass;
-    b.linearVelocity.z += iz * b.invMass;
-
-    a.angularVelocity.x -= (this._tmpR1.y * iz - this._tmpR1.z * iy) * a.invInertia.x * 0.45;
-    a.angularVelocity.y -= (this._tmpR1.z * ix - this._tmpR1.x * iz) * a.invInertia.y * 0.45;
-    a.angularVelocity.z -= (this._tmpR1.x * iy - this._tmpR1.y * ix) * a.invInertia.z * 0.45;
-
-    b.angularVelocity.x += (this._tmpR2.y * iz - this._tmpR2.z * iy) * b.invInertia.x * 0.45;
-    b.angularVelocity.y += (this._tmpR2.z * ix - this._tmpR2.x * iz) * b.invInertia.y * 0.45;
-    b.angularVelocity.z += (this._tmpR2.x * iy - this._tmpR2.y * ix) * b.invInertia.z * 0.45;
+    const ix=nx*jImp, iy=ny*jImp, iz=nz*jImp;
+    applyContactImpulse(a,contactA,ix,iy,iz,-1,tmp);applyContactImpulse(b,contactB,ix,iy,iz,1,tmp);
+    contactRelativeVelocity(a,b,contactA,contactB,relative);
+    rvx=relative.x;rvy=relative.y;rvz=relative.z;
+    const normalSpeed=rvx*nx+rvy*ny+rvz*nz;
+    let tx=rvx-normalSpeed*nx, ty=rvy-normalSpeed*ny, tz=rvz-normalSpeed*nz;
+    const tangentLength=Math.hypot(tx,ty,tz);
+    if(tangentLength>1e-7) {
+      tx/=tangentLength;ty/=tangentLength;tz/=tangentLength;
+      const tangentDenom=totalInvMass+contactAngularDenominator(a,contactA,tx,ty,tz,tmp)+contactAngularDenominator(b,contactB,tx,ty,tz,tmp);
+      if(tangentDenom>1e-9) {
+        const mu=Math.sqrt(Math.max(0,a.dynamicFriction)*Math.max(0,b.dynamicFriction));
+        const jt=Math.max(-mu*jImp,Math.min(mu*jImp,-tangentLength/tangentDenom));
+        applyContactImpulse(a,contactA,tx*jt,ty*jt,tz*jt,-1,tmp);applyContactImpulse(b,contactB,tx*jt,ty*jt,tz*jt,1,tmp);
+      }
+    }
 
     a.updateAxesAndAABB();
     b.updateAxesAndAABB();

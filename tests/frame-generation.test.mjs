@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import {FrameScheduler} from '../engine/web/renderer/frameScheduler.js';
+import {FrameInterpolation} from '../engine/web/renderer/frameInterpolation.js';
+import {ChronoFrameTech} from '../engine/web/tech/customTech.js';
+const chrono=new ChronoFrameTech();assert.equal(chrono.getMultiplier(),1,'interpolation opt-in');
+let ready=false;const calls=[];const scheduler=new FrameScheduler();let captures=0;
+const render=(dt,alpha)=>{calls.push(['render',dt,alpha]);captures++;ready=captures>=2;return ready && alpha<1;};
+const present=alpha=>{calls.push(['present',alpha]);return alpha<1;};
+for(let i=0;i<7;i++)scheduler.tick(i*16.6667,2,()=>ready,render,present);
+assert.deepEqual(calls.map(x=>x[0]),['render','render','present','render','present','render','present']);
+assert.equal(calls[1][2],0.5);assert.equal(calls[2][1],1);
+assert.ok(Math.abs(calls[3][1]-.0333334)<1e-5,'simulation integrates elapsed time, not just one output tick');
+scheduler.tick(117,3,()=>ready,render,present);assert.equal(calls.at(-1)[0],'render');assert.equal(calls.at(-1)[2],1/3);
+scheduler.tick(133,3,()=>ready,render,present);assert.equal(calls.at(-1)[1],2/3);
+scheduler.tick(150,3,()=>ready,render,present);assert.equal(calls.at(-1)[1],1);
+ready=false;scheduler.tick(166,3,()=>ready,render,present);assert.equal(calls.at(-1)[0],'render','lost history forces full render');
+scheduler.reset();scheduler.tick(100000,1,()=>false,render,present);assert.equal(calls.at(-1)[1],0,'resume avoids time jump');
+const met=new FrameScheduler();let ok=true;
+for(let i=0;i<=60;i++) met.tick(i*1000/60,2,()=>ok,()=>true,alpha=>alpha<1);
+assert.ok(met.outputFps>58 && met.outputFps<62);assert.ok(met.nativeFps>28 && met.nativeFps<32);assert.ok(met.syntheticFps>28 && met.syntheticFps<32);
+const nofake=new FrameScheduler();for(let i=0;i<=60;i++)nofake.tick(i*1000/60,3,()=>false,()=>false,()=>{throw Error('no history');});
+assert.equal(nofake.syntheticFps,0);assert.ok(nofake.nativeFps>58);
+// GL calls through a stateful fake verify history allocation, actual capture and presentation.
+const glcalls=[];let id=0;
+const gl=new Proxy({TEXTURE_2D:1,TEXTURE0:2,TEXTURE1:3,RGBA8:4,RGBA:5,UNSIGNED_BYTE:6,FRAMEBUFFER:7,TRIANGLES:8},
+ {get:(o,k)=>k in o?o[k]:k==='createTexture'?()=>({id:++id}):(...args)=>glcalls.push([k,...args])});
+const shader={use(){},setInt(){},setVec2(g,n,x,y){glcalls.push([n,x,y])},setFloat(g,n,x){glcalls.push([n,x])}};
+const fg=new FrameInterpolation(gl,shader,{});
+fg.capture(100,80,false,0,0);assert.equal(fg.ready,false);assert.equal(fg.present(.5),false);
+fg.capture(100,80,true,.01,0);assert.equal(fg.ready,true);assert.equal(fg.present(.5),true);
+assert.equal(glcalls.filter(c=>c[0]==='copyTexSubImage2D').length,2);assert.equal(glcalls.filter(c=>c[0]==='drawArrays').length,1);
+assert.deepEqual(glcalls.find(c=>c[0]==='u_alpha'),['u_alpha',.5]);
+fg.capture(100,80,true,.08,0);assert.equal(fg.ready,false,'camera cut avoids interpolation');
+fg.capture(101,80,true,0,0);assert.equal(fg.ready,false,'resize clears history');
+assert.equal(glcalls.filter(c=>c[0]==='deleteTexture').length,2);fg.destroy();assert.equal(glcalls.filter(c=>c[0]==='deleteTexture').length,4);
+console.log('Frame scheduling, measured FPS, history, copy and presentation OK');
+const slow=new FrameScheduler();for(let i=0;i<=8;i++)slow.tick(i*250,1,()=>false,()=>false,()=>false);
+assert.ok(slow.outputFps<6,'FPS uses real elapsed time, not simulation delta clamp');

@@ -209,6 +209,10 @@ export class WorldMapManager {
 
   buildMap(mapType, engine) {
     this.currentMap = Math.max(0, Math.min(4, mapType | 0));
+    // Release previous static GPU batches when switching maps, rather than leaking buffers.
+    for (const batch of this.mapBatches) {
+      if (batch.gpuMesh) batch.gpuMesh.destroy(engine.gl);
+    }
     this.mapBatches = [];
     this.mapProxies = [];
     engine.physics.staticColliders = [];
