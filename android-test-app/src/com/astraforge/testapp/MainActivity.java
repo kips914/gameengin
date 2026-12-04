@@ -12,7 +12,13 @@ import android.provider.OpenableColumns;
 import android.view.Window;
 import android.view.WindowManager;
 import com.astraforge.engine.sandbox.AstraTestSandboxView;
-import java.io.ByteArrayOutputStream;
+import com.astraforge.engine.tools.BoundedModelInput;
+import com.astraforge.engine.tools.ModelAssetLoader;
+import com.astraforge.engine.graphics.Mesh;
+import android.widget.Toast;
+import java.io.IOException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.io.InputStream;
 
 /**
@@ -23,6 +29,9 @@ public final class MainActivity extends Activity {
     private static final int REQ_PICK_3D_MODEL = 4031;
     private AstraTestSandboxView sandboxView;
     private boolean resumed;
+    // Picker and completion state are owned by the UI thread.
+    private boolean importing, destroyed;
+    private final ExecutorService modelWorker = Executors.newSingleThreadExecutor();
 
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -45,12 +54,15 @@ public final class MainActivity extends Activity {
         sandboxView = new AstraTestSandboxView(this);
         sandboxView.filePickerListener = new AstraTestSandboxView.ExternalFilePickerListener() {
             public void onRequestPick3DModelFile() {
+                if (importing) { Toast.makeText(MainActivity.this, "Model import is already running", Toast.LENGTH_SHORT).show(); return; }
                 try {
                     Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                     intent.addCategory(Intent.CATEGORY_OPENABLE);
                     intent.setType("*/*");
                     startActivityForResult(intent, REQ_PICK_3D_MODEL);
-                } catch (Throwable ignored) {}
+                } catch (RuntimeException ex) {
+                    Toast.makeText(MainActivity.this, "Cannot open file picker", Toast.LENGTH_LONG).show();
+                }
             }
         };
         setContentView(sandboxView);
@@ -60,23 +72,36 @@ public final class MainActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_PICK_3D_MODEL && resultCode == Activity.RESULT_OK && data != null) {
-            Uri uri = data.getData();
-            if (uri != null && sandboxView != null) {
-                try {
-                    String name = queryDisplayName(uri);
-                    InputStream in = getContentResolver().openInputStream(uri);
-                    if (in != null) {
-                        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                        byte[] buf = new byte[16384];
-                        int r;
-                        while ((r = in.read(buf)) > 0) {
-                            bos.write(buf, 0, r);
-                        }
-                        in.close();
-                        sandboxView.loadExternalModelBytes(name, bos.toByteArray());
+            final Uri uri = data.getData();
+            if (uri == null || sandboxView == null || importing || destroyed) return;
+            importing = true;
+            Toast.makeText(this, "Importing model…", Toast.LENGTH_SHORT).show();
+            modelWorker.execute(new Runnable() {
+                public void run() {
+                    try {
+                        final String name = queryDisplayName(uri);
+                        InputStream in = getContentResolver().openInputStream(uri);
+                        if (in == null) throw new IOException("Cannot open model");
+                        byte[] bytes;
+                        try { bytes = BoundedModelInput.read(in); } finally { in.close(); }
+                        // Mesh construction is CPU-only; OpenGL upload and scene mutation
+                        // remain on the renderer thread.
+                        final Mesh mesh = ModelAssetLoader.loadFromBytes(name, bytes);
+                        runOnUiThread(new Runnable() { public void run() {
+                            if (destroyed || isFinishing()) return;
+                            importing = false;
+                            if (sandboxView != null) sandboxView.applyExternalModel(name, mesh);
+                        }});
+                    } catch (final Exception ex) {
+                        runOnUiThread(new Runnable() { public void run() {
+                            if (destroyed || isFinishing()) return;
+                            importing = false;
+                            Toast.makeText(MainActivity.this, "Model import failed: " +
+                                (ex.getMessage() == null ? "invalid or unsupported file" : ex.getMessage()), Toast.LENGTH_LONG).show();
+                        }});
                     }
-                } catch (Throwable ignored) {}
-            }
+                }
+            });
         }
     }
 
@@ -98,6 +123,12 @@ public final class MainActivity extends Activity {
             if (c != null) c.close();
         }
         return fallback;
+    }
+
+    protected void onDestroy() {
+        destroyed = true;
+        modelWorker.shutdownNow();
+        super.onDestroy();
     }
 
     protected void onResume() {

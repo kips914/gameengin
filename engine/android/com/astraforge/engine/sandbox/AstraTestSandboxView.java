@@ -240,18 +240,48 @@ public final class AstraTestSandboxView extends FrameLayout {
         }
     }
 
+    // Called on the UI thread with a CPU-prepared mesh. Scene changes stay on
+    // the renderer thread; the selection is highlighted only after success.
+    public void applyExternalModel(final String fileName, final Mesh mesh) {
+        if (mesh == null) return;
+        glView.queueEvent(new Runnable() {
+            public void run() {
+                try {
+                    glView.engine.applyCustomHeroMesh(mesh, fileName);
+                    post(new Runnable() { public void run() {
+                        if (!isAttachedToWindow()) return;
+                        highlightGroupButton(shapeButtons, -1);
+                        highlightGroupButton(modelButtons, 3);
+                        Toast.makeText(getContext(), "Model imported", Toast.LENGTH_SHORT).show();
+                    }});
+                } catch (final RuntimeException ex) {
+                    post(new Runnable() { public void run() {
+                        if (isAttachedToWindow()) Toast.makeText(getContext(), "Model could not be applied", Toast.LENGTH_LONG).show();
+                    }});
+                }
+            }
+        });
+    }
+
+    // Preserve the existing public API for hosts supplying model bytes.
     public void loadExternalModelBytes(final String fileName, final byte[] bytes) {
         if (bytes == null || bytes.length == 0) return;
         glView.queueEvent(new Runnable() {
             public void run() {
                 try {
-                    Mesh m = ModelAssetLoader.loadFromBytes(fileName, bytes);
-                    glView.engine.applyCustomHeroMesh(m, fileName);
-                } catch (Exception ignored) {}
+                    final Mesh mesh = ModelAssetLoader.loadFromBytes(fileName, bytes);
+                    glView.engine.applyCustomHeroMesh(mesh, fileName);
+                    post(new Runnable() { public void run() {
+                        if (!isAttachedToWindow()) return;
+                        highlightGroupButton(shapeButtons, -1); highlightGroupButton(modelButtons, 3);
+                    }});
+                } catch (Exception ex) {
+                    post(new Runnable() { public void run() {
+                        if (isAttachedToWindow()) Toast.makeText(getContext(), "Model import failed", Toast.LENGTH_LONG).show();
+                    }});
+                }
             }
         });
-        highlightGroupButton(shapeButtons, -1);
-        highlightGroupButton(modelButtons, 3);
     }
 
     public void onResume() {
