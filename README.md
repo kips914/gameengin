@@ -1,10 +1,10 @@
 # AstraForge 3D Unified Engine (v2.1.0 ⇄ v3.0.0 — Build 3.3.0 Photorealistic Lighting & Clean DLSS 2.0)
 
-## Версия 3.6.0 — экспериментальный выпуск исходного кода
+## Версия 3.6.0 alpha — экспериментальный выпуск
 
 3.6.0 добавляет экспериментальные read-only физические запросы и преобразование координат родителя в Script API экспортированных сцен. См. `RELEASE_NOTES_v3.6.0.md`, `docs/script-api.md`, `examples/native_script_follow_scene.json` и `docs/3.6.0-readiness.md`.
 
-**Выпуск 3.6.0 содержит исходники, не новые готовые EXE или APK.** Файлы `AstraForge3D-Engine.zip`, `AstraForge3D-Studio-PC.exe` и `AstraForge3D-TestApp-Dev.apk` в репозитории — сборки 3.5.9 и не содержат нововведения 3.6.0; `AstraForge3D-TestApp.apk` и `AstraForge3D-PC-Benchmark.exe` ещё старше. Редактор запускается отдельно. Экспорт APK со скриптами или физикой требует настоящего Android NDK. Проверки Windows и Android на целевых устройствах пока не выполнены; подробности в `docs/native-validation.md`.
+**Демонстрационные сборки 3.6.0 alpha** и сведения о них находятся в `releases/v3.6.0-alpha/`. EXE — приложение/бенчмарк, не редактор; APK — Java-only, без нативного runtime и Script. Исторические файлы в корне `AstraForge3D-Engine.zip`, `AstraForge3D-Studio-PC.exe` и `AstraForge3D-TestApp-Dev.apk` относятся к 3.5.9; `AstraForge3D-TestApp.apk` и `AstraForge3D-PC-Benchmark.exe` ещё старше. Редактор запускается отдельно. Экспорт APK со скриптами или физикой требует настоящего Android NDK. Проверки Windows и Android на целевых устройствах пока не выполнены; подробности в `docs/native-validation.md`.
 
 ## Обновление ChronoFrame — версия 3.5.0
 

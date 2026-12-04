@@ -1,0 +1,29 @@
+--- a/android-test-app/AndroidManifest.xml
++++ b/android-test-app/AndroidManifest.xml
+@@ -4,2 +4,2 @@
+-    android:versionCode="9"
+-    android:versionName="3.5.9">
++    android:versionCode="10"
++    android:versionName="3.6.0-alpha">
+--- a/pc-benchmark/astraforge.rc
++++ b/pc-benchmark/astraforge.rc
+@@ -5,2 +5,2 @@
+-FILEVERSION 3,5,9,0
+-PRODUCTVERSION 3,5,9,0
++FILEVERSION 3,6,0,0
++PRODUCTVERSION 3,6,0,0
+@@ -13,2 +13,2 @@
+-      VALUE "FileDescription", "AstraForge 3D PC Studio and Sandbox"
+-      VALUE "FileVersion", "3.5.9.0"
++      VALUE "FileDescription", "AstraForge 3D PC Studio and Sandbox alpha"
++      VALUE "FileVersion", "3.6.0.0"
+@@ -18 +18 @@
+-      VALUE "ProductVersion", "3.5.9"
++      VALUE "ProductVersion", "3.6.0 alpha"
+--- a/pc-benchmark/astraforge.manifest
++++ b/pc-benchmark/astraforge.manifest
+@@ -3,2 +3,2 @@
+-  <assemblyIdentity version="3.5.9.0" processorArchitecture="amd64" name="AstraForge3D.PCStudio" type="win32"/>
+-  <description>AstraForge 3D PC Studio and Sandbox</description>
++  <assemblyIdentity version="3.6.0.0" processorArchitecture="amd64" name="AstraForge3D.PCStudio" type="win32"/>
++  <description>AstraForge 3D PC Studio and Sandbox alpha</description>

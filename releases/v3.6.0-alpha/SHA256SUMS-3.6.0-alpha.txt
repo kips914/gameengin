@@ -1,0 +1,5 @@
+af2f761a0f2f0d94683f14081c2d3bea86d66e2f98edd2f138a2bab041b0f1d3  AstraForge3D-3.6.0-alpha.zip
+80403b6bd78ff6e496ae6e80941dfeb5eab2e7b81033fade330f441fba315ef7  AstraForge3D-Studio-PC-3.6.0-alpha.exe
+440f61949a01f3b69fc4d3968c0d130c95a900de66cdec384e8d3891f0541e09  AstraForge3D-TestApp-3.6.0-alpha-Dev.apk
+08d64b62c22a3afa70b66e1c16f7b6781733c0ac5f63093babc44ee30b07d7b7  3.6.0-alpha-build-metadata.patch
+3ee7a19cac275c7e7fd896be7555fc3d28d4caf289b4d2e4a38647cc834473ac  README-ALPHA.txt
