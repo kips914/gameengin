@@ -1,0 +1,68 @@
+{
+  "format": "AstraForgeScene",
+  "version": 7,
+  "name": "Камера · пример Web предпросмотра",
+  "environment": {
+    "map": 0,
+    "sunAzimuth": 42,
+    "sunElevation": 52
+  },
+  "objects": [
+    {
+      "id": "cube",
+      "name": "Куб",
+      "shape": 0,
+      "material": 0,
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": true,
+      "parentId": null,
+      "components": [],
+      "assetId": null
+    },
+    {
+      "id": "camera",
+      "name": "Игровая камера",
+      "shape": 0,
+      "material": 0,
+      "position": [
+        0,
+        3,
+        8
+      ],
+      "rotation": [
+        -20,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": true,
+      "parentId": null,
+      "components": [
+        {
+          "type": "Camera",
+          "fov": 48
+        }
+      ],
+      "assetId": null
+    }
+  ],
+  "assets": []
+}

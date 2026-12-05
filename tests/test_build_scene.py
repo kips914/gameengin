@@ -17,6 +17,14 @@ class BuildSceneTests(unittest.TestCase):
         self.assertIn('1.0f,2.0f,3.0f,1.0f',b.cpp_header(p))
         self.assertIn('createByPresetIndex(1)',b.java_bootstrap(p))
         self.assertIn('e.loadMap(2)',b.java_bootstrap(p))
+    def test_v7_camera_export_is_explicitly_rejected(self):
+        path=Path(__file__).resolve().parent.parent/'examples/editor_game_camera_scene.json'
+        scene=json.loads(path.read_text(encoding='utf8'))
+        with self.assertRaisesRegex(ValueError,'Scene camera.*not supported'):
+            b.validate(scene)
+        scene['objects']=[o for o in scene['objects'] if not any(c.get('type')=='Camera' for c in o.get('components',[]))]
+        b.validate(scene)
+
     def test_cli_rejects_oversized_project_before_reading(self):
         import subprocess, sys, tempfile
         with tempfile.TemporaryDirectory() as d:

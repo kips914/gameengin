@@ -130,7 +130,7 @@ def validate_clip(clip, number):
 
 
 def validate(data, check_meshes=True):
-    if not isinstance(data, dict) or data.get('format') != 'AstraForgeScene' or type(data.get('version')) is not int or data.get('version') not in (1, 2, 3, 4, 5, 6):
+    if not isinstance(data, dict) or data.get('format') != 'AstraForgeScene' or type(data.get('version')) is not int or data.get('version') not in (1, 2, 3, 4, 5, 6, 7):
         raise ValueError('Unsupported project format or version')
     name = data.get('name')
     if not isinstance(name, str) or len(name) > 100:
@@ -176,6 +176,8 @@ def validate(data, check_meshes=True):
             raise ValueError('Native build does not yet support these components')
         if components:
             clip = components[0]
+            if isinstance(clip,dict) and clip.get('type') == 'Camera':
+                raise ValueError('Scene camera is experimental and not supported by native EXE/APK export yet; remove it from a copy before export')
             if isinstance(clip,dict) and clip.get('type') == 'RigidBody':
                 if clip.get('mode') not in ('dynamic','static') or not all(k in clip for k in ('mass','restitution','friction')):
                     raise ValueError('Native build does not yet support this component or invalid RigidBody')

@@ -10,11 +10,14 @@ import { EditorLog } from '../engine/web/editor/editorLog.js';
 import { exportPrefab, importPrefab } from '../engine/web/editor/prefab.js';
 import { EditorDrafts } from '../engine/web/editor/editorDrafts.js';
 import { hierarchyFilter } from '../engine/web/editor/hierarchyFilter.js';
+import { sceneScripts } from '../engine/web/editor/scriptIndex.js';
 import { pickProjectObject, focusProjectObject } from '../engine/web/editor/viewportPick.js';
 import { PlayClock } from '../engine/web/editor/playClock.js';
 import { inspectRuntimeEntity, formatRuntimeInspection } from '../engine/web/editor/runtimeInspection.js';
 import { snapLocalPosition } from '../engine/web/editor/gridSnap.js';
 import { setEditorFov, resetEditorCamera } from '../engine/web/editor/editorCamera.js';
+import { ViewportNavigation } from '../engine/web/editor/viewportNavigation.js';
+import { projectCameraPose, snapshotView, applyView } from '../engine/web/editor/gameCamera.js';
 import { createAssetReport } from '../engine/web/editor/assetReport.js';
 import { setAnimationDuration, setAnimationLoop, setAnimationKeyValue, setAnimationKeyTime, insertAnimationKey, removeAnimationKey } from '../engine/web/editor/animationCommands.js';
 
@@ -22,12 +25,13 @@ const $ = id => document.getElementById(id);
 const shapes = ['Куб','Сфера','Цилиндр','Тор','Капсула','Конус'];
 let model = new SceneProject(), selected = null, engine = null;
 let buildToken = null, buildApkNativeCore = false, playing = false, opening = false;
-const playClock=new PlayClock();
+let editorViewBeforePlay=null,gameCameraActive=false;
+const playClock=new PlayClock(),viewportNavigation=new ViewportNavigation();
 // Desktop file capabilities refer only to paths explicitly selected by the user.
 let desktopFileToken=null, desktopProtectSource=false;
 // History state identities distinguish the saved revision from later edits.
 let savedModel=model,savedData=model.data,savedState=model.state,documentHasFile=false;
-const drafts=new EditorDrafts();
+const drafts=new EditorDrafts(),collapsedBranches=new Set();
 // Form fields generally commit on change/blur, so preserve their pending text
 // in the browser's close warning even before the model has been updated.
 let focusedField=null,focusedValue='';
@@ -199,16 +203,38 @@ function refresh(syncScene = true) {
   for(const o of p.objects)assignExportIndex(o);
   const list=$('hierarchy'),filter=hierarchyFilter(p.objects,$('hierarchySearch').value);list.replaceChildren();
   $('hierarchyNoMatches').hidden=!filter || filter.size>0;
-  function appendBranch(parentId, depth) {
+  function appendBranch(parentId, depth,container) {
     for (const o of p.objects.filter(x=>x.parentId===parentId && (!filter || filter.has(x.id)))) {
-      const b=document.createElement('button'), label=document.createElement('span'), kind=document.createElement('small');
-      label.textContent=(o.visible?'◇ ':'◌ ')+o.name; label.style.paddingLeft=`${Math.min(depth,12)*12}px`;
-      kind.textContent=(o.assetId?(p.assets.find(a=>a.id===o.assetId)?.gltfMaterial?'glTF':'OBJ'):shapes[o.shape])+(o.components.some(c=>c.type==='RigidBody')?' · R':'')+(o.components.some(c=>c.type==='TransformAnimation')?' · A':'')+(o.components.some(c=>c.type==='Script')?' · S':'')+` · #${exportOrder.get(o.id)}`; kind.title='Номер объекта в нативной сборке'; b.append(label,kind);
-      b.classList.toggle('active',o.id===selected); b.addEventListener('click',()=>{selected=o.id; refresh(false);}); list.append(b);
-      appendBranch(o.id,depth+1);
+      const children=p.objects.some(x=>x.parentId===o.id && (!filter || filter.has(x.id)));
+      const row=document.createElement('div'),toggle=document.createElement('span');row.className='tree-row';
+      row.style.paddingLeft=`${Math.min(depth,12)*12}px`;
+      toggle.className='tree-toggle';
+      if(children) {
+        const open=!!filter || !collapsedBranches.has(o.id);
+        toggle.textContent=open?'▾':'▸';toggle.setAttribute('role','button');toggle.tabIndex=filter?-1:0;
+        toggle.setAttribute('aria-label',`${open?'Свернуть':'Развернуть'} ${o.name}`);toggle.setAttribute('aria-expanded',String(open));
+        if(filter)toggle.setAttribute('aria-disabled','true');
+        const flip=()=>{if(filter)return;if(collapsedBranches.has(o.id))collapsedBranches.delete(o.id);else collapsedBranches.add(o.id);refresh(false);[...$('hierarchy').querySelectorAll('.tree-toggle')].find(item=>item.dataset.objectId===o.id)?.focus();};
+        toggle.dataset.objectId=o.id;toggle.onclick=flip;toggle.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();flip();}};
+      } else {toggle.textContent='';toggle.setAttribute('aria-hidden','true');}
+      const b=document.createElement('button'),label=document.createElement('span'),kind=document.createElement('small');
+      b.type='button';label.textContent=(o.visible?'◇ ':'◌ ')+o.name;
+      kind.textContent=(o.components.some(c=>c.type==='Camera')?'Камера':o.assetId?(p.assets.find(a=>a.id===o.assetId)?.gltfMaterial?'glTF':'OBJ'):shapes[o.shape])+(o.components.some(c=>c.type==='RigidBody')?' · R':'')+(o.components.some(c=>c.type==='TransformAnimation')?' · A':'')+(o.components.some(c=>c.type==='Script')?' · S':'')+` · #${exportOrder.get(o.id)}`;kind.title='Номер объекта в нативной сборке';b.append(label,kind);
+      b.classList.toggle('active',o.id===selected);b.addEventListener('click',()=>{selected=o.id;refresh(false);});row.append(toggle,b);container.append(row);
+      if(children && (filter || !collapsedBranches.has(o.id)))appendBranch(o.id,depth+1,container);
     }
   }
-  appendBranch(null,0);
+  appendBranch(null,0,list);
+  const scripts=sceneScripts(p.objects),scriptList=$('scriptList');scriptList.replaceChildren();$('scriptCount').textContent=String(scripts.length);
+  if(!scripts.length){const empty=document.createElement('div');empty.className='asset-empty';empty.textContent='Добавьте компонент «Скрипт» объекту сцены.';scriptList.append(empty);}
+  for(const script of scripts) {
+    const button=document.createElement('button');button.type='button';button.textContent=`${script.name} · ${script.id}`;button.title='Выбрать объект и открыть его скрипт';
+    button.onclick=()=>{
+      let object=byId.get(script.id);while(object?.parentId){collapsedBranches.delete(object.parentId);object=byId.get(object.parentId);}
+      $('hierarchySearch').value='';selected=script.id;refresh(false);
+      if(!playing){$('scriptSource').scrollIntoView({block:'nearest'});$('scriptSource').focus();}
+    };scriptList.append(button);
+  }
   const assetList=$('assetList');assetList.replaceChildren();$('assetCount').textContent=`${p.assets.length} / ${MAX_ASSETS}`;
   if(!p.assets.length) {const empty=document.createElement('div');empty.className='asset-empty';empty.textContent='Импортируйте OBJ или glTF/GLB, чтобы добавить модель.';assetList.append(empty);}
   for(const asset of p.assets) {
@@ -233,6 +259,7 @@ function refresh(syncScene = true) {
     for(const candidate of p.objects) if(candidate.id!==o.id) {const opt=document.createElement('option');opt.value=candidate.id;opt.textContent=candidate.name;parent.append(opt);}
     parent.value=o.parentId || '';
     const asset=p.assets.find(a=>a.id===o.assetId); $('modelInfo').hidden=!asset; $('modelInfo').textContent=asset ? `${asset.gltfMaterial?'glTF материал':'OBJ'}: ${asset.name} · геометрия сохранена в проекте` : '';
+    const camera=o.components.find(c=>c.type==='Camera');$('gameCameraFields').hidden=!camera;if(camera)$('gameCameraFov').value=camera.fov;
     const body=o.components.find(c=>c.type==='RigidBody');$('bodyMode').value=body?.mode||'none'; $('bodyFields').hidden=!body;
     const anim=o.components.find(c=>c.type==='TransformAnimation'); $('animFields').hidden=!anim; $('animToggle').textContent=anim?'− Удалить анимацию':'＋ Анимация';
     $('animJson').value=anim ? (drafts.get(o.id,'TransformAnimation')?.value ?? JSON.stringify(anim,null,2)) : '';
@@ -246,8 +273,12 @@ function refresh(syncScene = true) {
   $('azVal').textContent=`${p.environment.sunAzimuth}°`; $('elVal').textContent=`${p.environment.sunElevation}°`;
   for(const id of ['new','open','add','importObj','importObjAsset','importPrefab','importGltf','importGltfFolder','gltfKeepMaterial','shapeAdd','sceneName','map','az','el','objName','objShape','objMaterial','parent','visible','bodyMode','bodyMass','bodyRestitution','bodyFriction','animToggle','animJson','animApply','scriptToggle','scriptSource','scriptApply','delete','duplicate','duplicateTree','exportPrefab']) $(id).disabled=playing;
   if (opening) $('open').disabled=true;
+  $('addCamera').disabled=playing || p.objects.length>=MAX_OBJECTS || p.objects.some(obj=>obj.components.some(c=>c.type==='Camera'));
+  $('gameCameraFov').disabled=playing;
+  $('cameraFov').disabled=$('cameraReset').disabled=!engine || (playing && gameCameraActive);
   $('focusObject').disabled=playing || !engine || !o;
   $('snapEnabled').disabled=playing;$('snapSpacing').disabled=playing || !$('snapEnabled').checked;
+  if (o?.components.some(c=>c.type==='Camera')) {$('objShape').disabled=true;$('objMaterial').disabled=true;$('bodyMode').disabled=true;$('animToggle').disabled=true;$('scriptToggle').disabled=true;}
   if (o && o.assetId) $('objShape').disabled=true;
   if (o && p.assets.find(a=>a.id===o.assetId)?.gltfMaterial) $('objMaterial').disabled=true;
   if (o && o.components.some(c=>c.type==='TransformAnimation'||c.type==='Script')) $('bodyMode').disabled=true;
@@ -350,6 +381,8 @@ async function importSelectedGltf(e) {
 }
 $('gltfFiles').onchange=importSelectedGltf; $('gltfFolder').onchange=importSelectedGltf;
 $('add').onclick=()=>change(()=>{const id=createId(); model.add(createObject(id,`${shapes[+$('shapeAdd').value]} ${model.data.objects.length+1}`, +$('shapeAdd').value)); selected=id;});
+$('addCamera').onclick=()=>change(()=>{const id=createId(),object=createObject(id,'Игровая камера');object.position=[0,3,8];object.rotation=[-20,0,0];model.addCamera(object);selected=id;});
+$('gameCameraFov').onchange=e=>change(()=>model.updateComponent(selected,'Camera',{fov:e.target.valueAsNumber}));
 $('delete').onclick=()=>{if(model.data.objects.some(o=>o.parentId===selected) && !confirm('Удалить объект вместе со всеми дочерними объектами?'))return;change(()=>{model.remove(selected);selected=null;});};
 $('duplicate').onclick=()=>change(()=>{const old=model.data.objects.find(x=>x.id===selected); if(!old)return; const n=JSON.parse(JSON.stringify(old));n.id=createId();n.name=(n.name+' копия').slice(0,100);n.position[0]=Math.min(1000,n.position[0]+1);model.add(n);selected=n.id;});
 $('duplicateTree').onclick=()=>change(()=>{
@@ -402,7 +435,18 @@ $('scriptApply').onclick=()=>{
     model.updateComponent(selected,'Script',{source:$('scriptSource').value});drafts.discard(selected,'Script');refresh();status('Скрипт применён');
   } catch(err) {status(`Ошибка скрипта: ${err.message}`);}
 };
-$('play').onclick=()=>{if(!engine || playing || !requireNoDrafts())return;try {applyProjectToEngine(engine,model.data,{simulate:true});playClock.start();playing=true;refresh(false);status('Игра: физика с фиксированным шагом');} catch(err) {status(err.message);}};
+$('play').onclick=()=>{
+  if(!engine || playing || !requireNoDrafts())return;
+  try {
+    const scripted=model.data.objects.some(object=>object.components.some(component=>component.type==='Script'));
+    if(scripted && !confirm('Скрипты в Web-предпросмотре НЕ выполняются. Запустить физику и анимацию без скриптов?')) {status('Запуск отменён: скрипты не выполняются в Web');return;}
+    const pose=projectCameraPose(model.data),before=snapshotView(engine.camera);
+    viewportNavigation.clear();applyProjectToEngine(engine,model.data,{simulate:true,allowInertScripts:scripted});
+    editorViewBeforePlay=before;gameCameraActive=!!pose;if(pose)applyView(engine.camera,pose);
+    engine.renderer.hasHistory=false;playClock.start();playing=true;$('playWarning').hidden=!scripted;refresh(false);
+    status(scripted?'Предпросмотр запущен без исполнения скриптов':pose?'Игра: используется игровая камера':'Игра: камера сцены не добавлена, используется вид редактора');
+  } catch(err) {status(`Не удалось запустить игру: ${err.message}`);}
+};
 $('pause').onclick=()=>{
   if(!playing)return;
   if(playClock.state==='paused') {playClock.resume();status('Игра продолжена');}
@@ -414,7 +458,12 @@ $('stepFrame').onclick=()=>{
   try {playClock.step();engine.step(playClock.consume(0));refreshRuntimeInspection();status('Шаг симуляции: 1/60 секунды');}
   catch(err) {status(`Ошибка шага: ${err.message}`);}
 };
-$('stop').onclick=()=>{playClock.stop();playing=false;refresh();status('Остановлено: сцена восстановлена');};
+$('stop').onclick=()=>{
+  playClock.stop();playing=false;gameCameraActive=false;$('playWarning').hidden=true;
+  try {refresh();if(engine && editorViewBeforePlay){applyView(engine.camera,editorViewBeforePlay);engine.renderer.hasHistory=false;}status('Остановлено: сцена и вид редактора восстановлены');}
+  catch(err) {status(`Ошибка восстановления предпросмотра: ${err.message}`);}
+  finally {editorViewBeforePlay=null;}
+};
 $('cameraFov').onchange=event=>{
   if(!engine)return;
   try {setEditorFov(engine.camera,event.target.valueAsNumber);engine.renderer.hasHistory=false;status('Угол обзора камеры редактора изменён');}
@@ -430,7 +479,7 @@ $('sceneName').onchange=e=>change(()=>model.setName(e.target.value));
 $('map').onchange=e=>change(()=>model.setEnvironment({map:+e.target.value}));
 for (const [id,key] of [['az','sunAzimuth'],['el','sunElevation']]) $(id).onchange=e=>change(()=>model.setEnvironment({[key]:+e.target.value}));
 $('undo').onclick=()=>change(()=>model.undo()); $('redo').onclick=()=>change(()=>model.redo());
-$('new').onclick=()=>{if(!confirm('Создать новую сцену? Несохранённые изменения и черновики будут потеряны.'))return;model=new SceneProject(newProject());drafts.clear();$('hierarchySearch').value='';desktopFileToken=null;desktopProtectSource=false;savedModel=model;savedData=model.data;savedState=model.state;documentHasFile=false; selected=null;refresh();status('Новая сцена');};
+$('new').onclick=()=>{if(!confirm('Создать новую сцену? Несохранённые изменения и черновики будут потеряны.'))return;model=new SceneProject(newProject());drafts.clear();collapsedBranches.clear();$('hierarchySearch').value='';desktopFileToken=null;desktopProtectSource=false;savedModel=model;savedData=model.data;savedState=model.state;documentHasFile=false; selected=null;refresh();status('Новая сцена');};
 $('open').onclick=()=>{
   if(playing || opening || !confirm('Открыть другую сцену? Несохранённые изменения и черновики будут потеряны.'))return;
   if(!globalThis.astraStudio?.desktop) {$('file').click();return;}
@@ -494,7 +543,7 @@ async function openProject(selectFile) {
     if(requiresReview && !await reviewImport(f,report)) {status('Открытие отменено; исходный файл не изменён');return;}
     check();
     if(engine) {applying=true;applyProjectToEngine(engine,loaded.data);applying=false;}
-    model=loaded;drafts.clear();$('hierarchySearch').value='';desktopFileToken=selectedFile.token??null;desktopProtectSource=requiresReview && desktopFileToken!==null;
+    model=loaded;drafts.clear();collapsedBranches.clear();$('hierarchySearch').value='';desktopFileToken=selectedFile.token??null;desktopProtectSource=requiresReview && desktopFileToken!==null;
     savedModel=model;savedData=requiresReview?null:model.data;savedState=requiresReview?null:model.state;documentHasFile=true;
     selected=null;refresh(false);
     status(requiresReview?`Проект загружен: v${report.sourceVersion} → v${report.targetVersion}; несохранённых полей: ${report.discardedCount}`:'Проект загружен');
@@ -541,7 +590,7 @@ async function startRecovery() {
         if(inspected.requiresReview)throw Error('Резервная копия требует миграции или содержит неизвестные поля');
         if(engine)applyProjectToEngine(engine,inspected.project.data);
         model=inspected.project;selected=null;desktopFileToken=null;desktopProtectSource=false;
-        savedModel=model;savedData=null;savedState=null;documentHasFile=false;$('hierarchySearch').value='';refresh(false);
+        savedModel=model;savedData=null;savedState=null;documentHasFile=false;collapsedBranches.clear();$('hierarchySearch').value='';refresh(false);
         restored=true;status('Резервная копия восстановлена как несохранённая сцена; сохраните её в новый файл');
       } catch(err) {status(`Не удалось восстановить копию: ${err.message}. Копия сохранена на диске.`);}
       await globalThis.astraStudio.decideRecovery(restored);
@@ -583,8 +632,14 @@ try {
   engine.camera.distance=8; engine.camera.pitch=0.35; engine.touchMode='camera';
   engine.astraSR.setGeneration(15); engine.astraSR.setMode(1); engine.chronoFrame.setMode(0);
   let drag=null;
+  canvas.addEventListener('keydown',e=>{if(!playing && viewportNavigation.keydown(e))e.preventDefault();});
+  canvas.addEventListener('keyup',e=>{if(viewportNavigation.keyup(e))e.preventDefault();});
+  canvas.addEventListener('blur',()=>viewportNavigation.clear());
+  window.addEventListener('blur',()=>viewportNavigation.clear());
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)viewportNavigation.clear();});
   canvas.addEventListener('pointerdown',e=>{
-    if(drag || !e.isPrimary || (e.pointerType==='mouse' && e.button!==0))return;
+    if(gameCameraActive || drag || !e.isPrimary || (e.pointerType==='mouse' && e.button!==0))return;
+    canvas.focus({preventScroll:true});
     drag={id:e.pointerId,startX:e.clientX,startY:e.clientY,x:e.clientX,y:e.clientY,moved:false};canvas.setPointerCapture(e.pointerId);
   });
   canvas.addEventListener('pointermove',e=>{
@@ -605,16 +660,19 @@ try {
   });
   canvas.addEventListener('pointercancel',e=>{if(drag && drag.id===e.pointerId)drag=null;});
   canvas.addEventListener('lostpointercapture',e=>{if(drag && drag.id===e.pointerId)drag=null;});
-  canvas.addEventListener('wheel',e=>{e.preventDefault();engine.onZoom(e.deltaY>0?1.08:0.92);},{passive:false});
+  canvas.addEventListener('wheel',e=>{e.preventDefault();if(!gameCameraActive)engine.onZoom(e.deltaY>0?1.08:0.92);},{passive:false});
   let stat=0;
   const loop=createFrameLoop(document,requestAnimationFrame,cancelAnimationFrame,dt=>{
     const simulationDt=playClock.consume(dt);
+    if(!playing && viewportNavigation.step(engine.camera,dt))engine.renderer.hasHistory=false;
     // PhysicsWorld keeps the last impact batch when dt=0; don't replay its
     // audio on every paused render frame.
     if(playClock.state==='paused' && simulationDt===0 && engine.physics?.impactEvents)engine.physics.impactEvents.length=0;
     engine.step(simulationDt);stat+=dt;
     if(stat>0.5){
-      stat=0;refreshRuntimeInspection();const p=engine.profiler, fmt=v=>v===null?'н/д':`${v.toFixed(1)} мс`;
+      stat=0;refreshRuntimeInspection();const t=engine.camera.target;
+      $('cameraTarget').textContent=`Центр XYZ: ${[t.x,t.y,t.z].map(v=>v.toFixed(2)).join(', ')}`;
+      const p=engine.profiler, fmt=v=>v===null?'н/д':`${v.toFixed(1)} мс`;
       const heap=p.jsHeapBytes===null?'н/д':`${(p.jsHeapBytes/1048576).toFixed(1)} МиБ`;
       $('stats').textContent=`${p.hasFrameSamples?Math.round(p.fps)+' render FPS ('+p.frameMs.toFixed(1)+' мс/кадр)':'render FPS: н/д'} · поток: ${fmt(p.mainThreadWallMs)} · GPU: ${fmt(p.gpuMs)} · физика: ${p.hasTimingSamples ? p.physicsMs.toFixed(2)+' мс' : 'н/д'} · JS heap: ${heap} · ${p.drawCalls} draw calls · ${p.triangles.toLocaleString()} треугольников`;
     }
@@ -683,6 +741,10 @@ async function diagnoseTarget(target) {
 $('doctorExe').onclick=()=>void diagnoseTarget('exe');$('doctorApk').onclick=()=>void diagnoseTarget('apk');
 async function buildTarget(target) {
   if(!requireNoDrafts())return;
+  if(model.data.objects.some(object=>object.components.some(component=>component.type==='Camera'))) {
+    const message='Экспорт EXE/APK пока не поддерживает игровую камеру. Сохраните отдельную копию сцены и удалите камеру из копии перед сборкой; исходную сцену не изменяйте.';
+    status(message);alert(message);return;
+  }
   if(globalThis.astraStudio?.desktop) {
     $('buildExe').disabled=$('buildApk').disabled=true;
     try {

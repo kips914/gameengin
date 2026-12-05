@@ -62,7 +62,9 @@ function wslExecutable(systemRoot=process.env.SystemRoot) {
   return path.win32.join(systemRoot,'System32','wsl.exe');
 }
 async function wslPath(filename,execute,wsl) {
-  const result=(await execute(wsl,['--exec','wslpath','-a','-u',filename],{timeout:30000})).trim();
+  let result;
+  try {result=(await execute(wsl,['--exec','wslpath','-a','-u',filename],{timeout:30000})).trim();}
+  catch(error) {throw Error('Не удалось запустить WSL или преобразовать путь. Проверьте установленный дистрибутив WSL и доступ к диску Windows. Подробности: '+error.message);}
   if(!result.startsWith('/') || result.includes('\n') || result.includes('\0'))throw Error('WSL не смог преобразовать путь: '+filename);
   return result;
 }

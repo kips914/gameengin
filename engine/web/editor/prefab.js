@@ -15,6 +15,7 @@ export function exportPrefab(data,rootId) {
   const objects=valid.objects.filter(o=>ids.has(o.id)).map(o=>{
     const result=copy(o);if(result.id===rootId)result.parentId=null;return result;
   });
+  if(objects.some(o=>o.components.some(c=>c.type==='Camera')))throw Error('Перенос камеры через prefab пока не поддерживается');
   const used=new Set(objects.map(o=>o.assetId).filter(Boolean));
   const scene={...newProject('Prefab'),objects,assets:valid.assets.filter(a=>used.has(a.id)).map(copy)};
   const text=JSON.stringify({format:'AstraForgePrefab',version:1,scene},null,2);

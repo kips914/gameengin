@@ -1,4 +1,4 @@
-import {SceneProject, PROJECT_VERSION} from './sceneProject.js';
+import {SceneProject} from './sceneProject.js';
 import {parseProjectJson} from './projectJson.js';
 
 // Review data that validation would add, change or discard. Never include field
@@ -15,7 +15,7 @@ function displayPath(path) {
 export function inspectProjectImport(text) {
   const source=parseProjectJson(text);
   const project=new SceneProject(source);
-  const report={sourceVersion:source.version,targetVersion:PROJECT_VERSION,
+  const report={sourceVersion:source.version,targetVersion:project.data.version,
     addedCount:0,addedPaths:[],changedCount:0,changedPaths:[],discardedCount:0,discardedPaths:[]};
   const add=(kind,path)=>{
     report[kind+'Count']++;
@@ -38,5 +38,5 @@ export function inspectProjectImport(text) {
     }
     for(const key of bkeys)if(!Object.prototype.hasOwnProperty.call(a,key))add('added',pointer(path,key));
   }
-  return {project,report,requiresReview:source.version!==PROJECT_VERSION || report.changedCount>0 || report.discardedCount>0};
+  return {project,report,requiresReview:source.version!==project.data.version || report.changedCount>0 || report.discardedCount>0};
 }

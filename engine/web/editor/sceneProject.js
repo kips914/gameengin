@@ -2,7 +2,8 @@ import {validateGltfMaterial, MAX_TEXTURE_CHARS} from './gltfMaterial.js';
 import { MAX_ASSETS, MAX_ASSET_CHARS, parseProjectObj } from './objAssets.js';
 
 /** Versioned, portable authoring data. No DOM or WebGL dependency. */
-export const PROJECT_VERSION = 6;
+export const PROJECT_VERSION = 6; // Default format for scenes without new features.
+export const CAMERA_PROJECT_VERSION = 7; // Experimental Web preview camera.
 export const MAX_OBJECTS = 256;
 // Keep in sync with the native build and editor server limits.
 export const MAX_PROJECT_BYTES = 16 * 1024 * 1024;
@@ -19,7 +20,7 @@ const vec = (v, min, max, field) => {
   return v.map((n) => finite(n, min, max, field));
 };
 export function validateProject(input) {
-  if (!input || input.format !== 'AstraForgeScene' || ![1, 2, 3, 4, 5, PROJECT_VERSION].includes(input.version)) throw new Error('Неподдерживаемый формат или версия проекта');
+  if (!input || input.format !== 'AstraForgeScene' || ![1, 2, 3, 4, 5, PROJECT_VERSION, CAMERA_PROJECT_VERSION].includes(input.version)) throw new Error('Неподдерживаемый формат или версия проекта');
   if (typeof input.name !== 'string' || input.name.length > 100) throw new Error('Некорректное имя проекта');
   const env = input.environment;
   if (!env || !Number.isInteger(env.map) || env.map < 0 || env.map > 4) throw new Error('Некорректная карта');
@@ -46,7 +47,7 @@ export function validateProject(input) {
     }
     return result;
   });
-  const ids = new Set(); let scriptCount=0,scriptBytes=0;
+  const ids = new Set(); let scriptCount=0,scriptBytes=0,cameraCount=0;
   const objects = input.objects.map((o) => {
     if (!o || typeof o.id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(o.id) || ids.has(o.id)) throw new Error('Повторяющийся или некорректный ID объекта');
     ids.add(o.id);
@@ -61,6 +62,10 @@ export function validateProject(input) {
     if (new Set(components.map(c=>c?.type)).size !== components.length) throw Error('Повторяющийся компонент');
     const normalized = components.map(c => {
       if (!c || typeof c !== 'object') throw Error('Неподдерживаемый компонент');
+      if (c.type === 'Camera' && input.version >= CAMERA_PROJECT_VERSION) {
+        if(++cameraCount>1)throw Error('В сцене может быть только одна игровая камера');
+        return {type:'Camera',fov:finite(c.fov,25,100,'угол камеры')};
+      }
       if (c.type === 'RigidBody') {
         if (!['dynamic','static'].includes(c.mode)) throw Error('Неподдерживаемый тип тела');
         return { type:'RigidBody', mode:c.mode, mass:finite(c.mass,0.05,10000,'масса'),
@@ -90,6 +95,7 @@ export function validateProject(input) {
       }
       throw Error('Неподдерживаемый компонент');
     });
+    if(normalized.some(c=>c.type==='Camera') && (normalized.length>1 || o.assetId != null))throw Error('Камера пока не поддерживает другие компоненты или модель');
     if(normalized.some(c=>c.type==='Script') && normalized.length>1)throw Error('Скрипт несовместим с физикой и анимацией на одном объекте');
     const body=normalized.find(c=>c.type==='RigidBody');
     if (body && normalized.length>1) throw Error('Анимация и физическое тело на одном объекте пока несовместимы');
@@ -113,7 +119,7 @@ export function validateProject(input) {
     if (o.parentId !== null && lookup.get(o.parentId).components.some(c=>c.type==='RigidBody'))
       throw new Error('Физическое тело не может быть родителем');
   }
-  return {format:'AstraForgeScene', version:PROJECT_VERSION, name:input.name,
+  return {format:'AstraForgeScene', version:Math.max(PROJECT_VERSION,input.version), name:input.name,
     environment:{map:env.map, sunAzimuth:finite(env.sunAzimuth,-360,360,'азимут'), sunElevation:finite(env.sunElevation,8,85,'высота солнца')}, objects, assets};
 }
 export function newProject(name = 'Новая сцена') {
@@ -138,6 +144,7 @@ export class SceneProject {
   getObject(id) { const object=this.data.objects.find(x=>x.id===id); return object ? clone(object) : null; }
   listObjects() { return clone(this.data.objects); }
   add(object) { this.commit(p=>p.objects.push(object)); }
+  addCamera(object) { this.commit(p=>{p.version=CAMERA_PROJECT_VERSION;p.objects.push({...clone(object),components:[{type:'Camera',fov:48}],assetId:null});}); }
   duplicate(id, newId) {
     this.commit(p=>{const o=p.objects.find(x=>x.id===id); if(!o) throw Error('Объект не найден');
       const copy=clone(o); copy.id=newId; copy.name=(copy.name+' копия').slice(0,100); p.objects.push(copy);});

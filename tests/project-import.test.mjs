@@ -51,7 +51,7 @@ const raw=JSON.parse('{"format":"AstraForgeScene","version":6,"name":"test","env
 assert.ok(inspectProjectImport(JSON.stringify(raw)).report.discardedPaths.includes('/__proto__'));
 assert.equal({}.polluted,undefined);
 assert.throws(()=>inspectProjectImport('{broken'));
-assert.throws(()=>inspectProjectImport(JSON.stringify({...newProject(),version:7})),/версия/);
+assert.throws(()=>inspectProjectImport(JSON.stringify({...newProject(),version:8})),/версия/);
 assert.throws(()=>inspectProjectImport(JSON.stringify({...newProject(),objects:[{...createObject('a'),parentId:'missing'}]})),/Родитель/);
 assert.throws(()=>inspectProjectImport(' '.repeat(MAX_PROJECT_BYTES+1)),/16 МиБ/);
 assert.throws(()=>inspectProjectImport(null),/текст/);

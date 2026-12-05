@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {ViewportNavigation} from '../engine/web/editor/viewportNavigation.js';
+const nav=new ViewportNavigation(),camera={yaw:0,target:{x:0,y:0,z:0}};
+const key=(code,extra={})=>({code,ctrlKey:false,altKey:false,metaKey:false,...extra});
+assert.equal(nav.keydown(key('KeyW',{ctrlKey:true})),false);
+assert.equal(nav.keydown(key('KeyW')),true);assert.equal(nav.step(camera,.05),true);
+assert.ok(Math.abs(camera.target.z+.275)<1e-9);assert.equal(camera.target.x,0);
+nav.keydown(key('KeyD'));const before={...camera.target};nav.step(camera,.05);
+assert.ok(Math.abs(Math.hypot(camera.target.x-before.x,camera.target.z-before.z)-.275)<1e-9);
+nav.keyup(key('KeyW'));nav.keydown(key('ShiftLeft'));const x=camera.target.x;nav.step(camera,1);assert.ok(Math.abs(camera.target.x-x-.575)<1e-9);
+nav.clear();assert.equal(nav.step(camera,.05),false);
+nav.keydown(key('KeyQ'));nav.step(camera,.05);assert.equal(camera.target.y,-.275);
+nav.clear();camera.yaw=Math.PI/2;nav.keydown(key('KeyW'));const prev={...camera.target};nav.step(camera,.05);assert.ok(Math.abs(camera.target.x-prev.x+.275)<1e-9);
+nav.clear();nav.keydown(key('KeyD'));camera.target.x=10000;nav.step(camera,.05);assert.ok(camera.target.x<=10000);
+assert.equal(nav.step(camera,NaN),false);
+console.log('Viewport keyboard navigation OK');

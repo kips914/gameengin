@@ -25,6 +25,7 @@ const {PassThrough}=require('node:stream');
   assert.equal(await wslPath('C:\\space & name\\a.json',async(cmd,args)=>{calls.push([cmd,args]);return '/mnt/c/space & name/a.json\n';},'wsl.exe'),'/mnt/c/space & name/a.json');
   assert.deepEqual(calls[0][1],['--exec','wslpath','-a','-u','C:\\space & name\\a.json']);
   await assert.rejects(wslPath('bad',async()=>'/a\n/b','wsl.exe'),/путь/);
+  await assert.rejects(wslPath('C:\\x',async()=>{throw Error('WSL unavailable');},'wsl.exe'),/установленный дистрибутив WSL.*WSL unavailable/);
   const report={format:'AstraForgeBuildDoctor',version:1,target:'exe',checks:[{label:'Node',state:'missing',detail:'not found'}],missing:1,notice:'Presence only'};
   const commands=[];
   assert.deepEqual(await diagnoseBuild({root:'/example path',target:'exe',platform:'linux',execute:async(cmd,args)=>{commands.push([cmd,args]);return JSON.stringify(report);}}),report);

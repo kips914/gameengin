@@ -29,9 +29,9 @@ export function resolveWorldTransforms(data) {
 }
 
 /** Replace editor-owned entities and bodies. The authoring scene is never mutated. */
-export function applyProjectToEngine(engine, data, {simulate=false} = {}) {
+export function applyProjectToEngine(engine, data, {simulate=false,allowInertScripts=false} = {}) {
   const project=validateProject(data), transforms=resolveWorldTransforms(project);
-  if (simulate && project.objects.some(o=>o.components.some(c=>c.type==='Script'))) throw Error('Web-предпросмотр скриптов не поддерживается; скрипты не исполняются в браузере');
+  if (simulate && allowInertScripts!==true && project.objects.some(o=>o.components.some(c=>c.type==='Script'))) throw Error('Web-предпросмотр скриптов не поддерживается; скрипты не исполняются в браузере');
   if (simulate && !engine.physics) throw Error('Физический мир недоступен');
   if (project.assets.length && !engine.renderer.projectMeshes) throw Error('Ресурсы моделей недоступны в рендерере');
   if (project.assets.some(a=>a.gltfMaterial?.texture) && !engine.renderer.projectTextures) throw Error('Текстуры моделей недоступны в рендерере');
@@ -46,7 +46,9 @@ export function applyProjectToEngine(engine, data, {simulate=false} = {}) {
     const e=new Entity3D(nextId++,o.name,o.assetId ? CUSTOM_MODEL_MESH_TYPE : o.shape,material);
     e.projectGltfMaterial=!!gm; e.projectDoubleSided=gm?.doubleSided??true;
     const world=transforms.get(o.id), m=world.matrix.m;
-    e.isProjectObject=true;e.projectId=o.id;e.projectAssetId=o.assetId;e.visible=world.visible;
+    e.isProjectObject=true;e.projectId=o.id;e.projectAssetId=o.assetId;
+    // The authoring proxy is visible for editing, but is not game geometry.
+    e.visible=world.visible && !(simulate && o.components.some(c=>c.type==='Camera'));
     e.position.set(m[12],m[13],m[14]);
     // The Frobenius norm conservatively bounds shear from nonuniform parent scales.
     const radiusScale=Math.hypot(m[0],m[1],m[2],m[4],m[5],m[6],m[8],m[9],m[10]);
