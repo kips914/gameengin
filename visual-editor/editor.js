@@ -5,12 +5,21 @@ import { MAX_ASSET_CHARS } from '../engine/web/editor/objAssets.js';
 import { importGltfGeometry } from '../engine/web/editor/gltfGeometryImport.js';
 import { selectedGltfResources } from '../engine/web/editor/gltfResources.js';
 import { createFrameLoop } from './frameLoop.js';
+import { inspectProjectImport } from '../engine/web/editor/projectImport.js';
 
 const $ = id => document.getElementById(id);
 const shapes = ['Куб','Сфера','Цилиндр','Тор','Капсула','Конус'];
 let model = new SceneProject(), selected = null, engine = null;
-let buildToken = null, buildApkNativeCore = false, playing = false;
+let buildToken = null, buildApkNativeCore = false, playing = false, opening = false;
 const status = text => { $('status').textContent = text; };
+if (globalThis.astraStudio?.desktop) {
+  document.title='AstraForge Studio · 4.0.0 Dev';
+  document.querySelector('.brand small').textContent='Настольная студия · ранняя разработка';
+  document.querySelector('a[href="../studio/index.html"]').hidden=true;
+  document.querySelector('a[href="../README.md"]').hidden=true;
+  $('save').textContent='Сохранить как…';
+  $('buildInfo').textContent='Сборка EXE/APK из настольной студии ещё не подключена. Доступен существующий локальный Web-сборщик; см. документацию.';
+}
 const createId = () => `obj_${globalThis.crypto?.randomUUID?.().replaceAll('-','') || Date.now().toString(36)+Math.random().toString(36).slice(2)}`;
 for (const m of MATERIAL_PRESETS) { const opt = document.createElement('option'); opt.textContent=m.name; $('objMaterial').append(opt); opt.value=String($('objMaterial').length-1); }
 for (const field of ['position','rotation','scale']) {
@@ -63,6 +72,7 @@ function refresh(syncScene = true) {
   $('map').value=p.environment.map; $('az').value=p.environment.sunAzimuth; $('el').value=p.environment.sunElevation;
   $('azVal').textContent=`${p.environment.sunAzimuth}°`; $('elVal').textContent=`${p.environment.sunElevation}°`;
   for(const id of ['new','open','add','importObj','importGltf','importGltfFolder','gltfKeepMaterial','shapeAdd','map','az','el','objName','objShape','objMaterial','parent','visible','bodyMode','bodyMass','bodyRestitution','bodyFriction','animToggle','animJson','animApply','scriptToggle','scriptSource','scriptApply','delete','duplicate']) $(id).disabled=playing;
+  if (opening) $('open').disabled=true;
   if (o && o.assetId) $('objShape').disabled=true;
   if (o && p.assets.find(a=>a.id===o.assetId)?.gltfMaterial) $('objMaterial').disabled=true;
   if (o && o.components.some(c=>c.type==='TransformAnimation'||c.type==='Script')) $('bodyMode').disabled=true;
@@ -165,8 +175,74 @@ for (const [id,key] of [['az','sunAzimuth'],['el','sunElevation']]) $(id).onchan
 $('undo').onclick=()=>change(()=>model.undo()); $('redo').onclick=()=>change(()=>model.redo());
 $('new').onclick=()=>{if(!confirm('Создать новую сцену? Несохранённые изменения будут потеряны.'))return;model=new SceneProject(newProject()); selected=null;refresh();status('Новая сцена');};
 $('open').onclick=()=>$('file').click();
-$('file').onchange=async e=>{const original=model;try {const f=e.target.files[0]; if(!f || playing)return; if(f.size>MAX_PROJECT_BYTES)throw Error('Файл превышает 16 МиБ'); const parsed=JSON.parse(await f.text()); const loaded=new SceneProject(parsed); if (model!==original || playing) throw Error('Сцена изменилась или запущена игра: открытие отменено'); if(engine) applyProjectToEngine(engine,loaded.data); model=loaded;selected=null;refresh(false);status('Проект загружен');} catch(err){status(`Ошибка: ${err.message}`);} finally {e.target.value='';}};
-$('save').onclick=()=>{const url=URL.createObjectURL(new Blob([model.serialize()],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='astraforge-scene.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);status('Проект сохранён');};
+function downloadBlob(blob,name) {
+  const url=URL.createObjectURL(blob),a=document.createElement('a');
+  a.href=url;a.download=name;
+  try {a.click();} finally {setTimeout(()=>URL.revokeObjectURL(url),1000);}
+}
+function reviewImport(file,report) {
+  const dialog=$('migrationDialog'), summary=$('migrationSummary');
+  const lines=[`Предварительный отчёт (проект ещё не открыт)`, `Версия: v${report.sourceVersion} → v${report.targetVersion}`,
+    `Добавлены значения по умолчанию: ${report.addedCount}`,
+    `Изменены значения: ${report.changedCount}`,
+    `Не сохраняются поля: ${report.discardedCount}`];
+  for(const [title,kind] of [['Добавлено','added'],['Изменено','changed'],['Не сохраняется','discarded']]) {
+    for(const path of report[kind+'Paths'].slice(0,12))lines.push(`${title}: ${path}`);
+    if(report[kind+'Count']>12)lines.push(`… ещё ${report[kind+'Count']-12}; в отчёте до 128 путей для категории`);
+  }
+  summary.textContent=lines.join('\n');
+  $('migrationContinue').disabled=true;
+  $('migrationHint').textContent='Продолжить можно после запроса резервной копии.';
+  $('migrationBackup').onclick=()=>{
+    try {
+      const safe=(file.name||'project.json').replace(/[\\/\x00-\x1f]/g,'_').slice(0,120);
+      downloadBlob(file,`${safe}.backup.json`);
+      $('migrationContinue').disabled=false;
+      $('migrationHint').textContent='Проверьте, что браузер сохранил копию, прежде чем продолжить.';
+    } catch(err) {$('migrationHint').textContent=`Не удалось запросить копию: ${err.message}`;}
+  };
+  $('migrationReport').onclick=()=>{
+    try {downloadBlob(new Blob([JSON.stringify({format:'AstraForgeImportReport',version:1,status:'preview',...report},null,2)],{type:'application/json'}),'astraforge-import-report.json');}
+    catch(err) {$('migrationHint').textContent=`Не удалось запросить отчёт: ${err.message}`;}
+  };
+  $('migrationCancel').onclick=()=>dialog.close('cancel');
+  $('migrationContinue').onclick=()=>{if(!$('migrationContinue').disabled)dialog.close('continue');};
+  return new Promise((resolve,reject)=>{
+    dialog.returnValue='';
+    dialog.addEventListener('close',()=>resolve(dialog.returnValue==='continue'),{once:true});
+    try {dialog.showModal();} catch(err) {reject(err);}
+  });
+}
+$('file').onchange=async e=>{
+  const f=e.target.files[0],original=model,snapshot=model.data;e.target.value='';
+  if(!f || playing || opening)return;
+  opening=true;$('open').disabled=true;
+  let applying=false;
+  const check=()=>{if(model!==original || model.data!==snapshot || playing)throw Error('Сцена изменилась или запущена игра: открытие отменено');};
+  try {
+    if(f.size>MAX_PROJECT_BYTES)throw Error('Файл превышает 16 МиБ');
+    const {project:loaded,report,requiresReview}=inspectProjectImport(await f.text());
+    check();
+    if(requiresReview && !await reviewImport(f,report)) {status('Открытие отменено; исходный файл не изменён');return;}
+    check();
+    if(engine) {applying=true;applyProjectToEngine(engine,loaded.data);applying=false;}
+    model=loaded;selected=null;refresh(false);
+    status(requiresReview?`Проект загружен: v${report.sourceVersion} → v${report.targetVersion}; несохранённых полей: ${report.discardedCount}`:'Проект загружен');
+  } catch(err) {status(`Ошибка: ${err.message}${applying?' Предпросмотр мог измениться; сохраните текущий проект и перезагрузите редактор.':''}`);}
+  finally {opening=false;$('open').disabled=playing;}
+};
+$('save').onclick=async()=>{
+  if(globalThis.astraStudio?.desktop) {
+    const current=model,snapshot=model.data;
+    try {
+      const result=await globalThis.astraStudio.saveScene(model.serialize());
+      if(result.cancelled) {status('Сохранение отменено');return;}
+      status(model===current && model.data===snapshot ? 'Проект сохранён' : 'Сохранена предыдущая версия сцены; новые изменения ещё не сохранены');
+    } catch(err) {status(`Ошибка сохранения: ${err.message}`);}
+    return;
+  }
+  const url=URL.createObjectURL(new Blob([model.serialize()],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='astraforge-scene.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);status('Проект сохранён');
+};
 $('saveProfiler').onclick=()=>{if(!engine){status('Профайлер недоступен');return;}const url=URL.createObjectURL(new Blob([JSON.stringify(engine.profiler.snapshot(),null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='astraforge-profiler.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);status('Снимок профайлера сохранён');};
 window.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.code==='KeyZ'){e.preventDefault(); change(()=>e.shiftKey?model.redo():model.undo());} });
 const canvas=$('viewport');

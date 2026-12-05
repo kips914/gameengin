@@ -1,0 +1,10 @@
+{
+  "format": "AstraForgeScene",
+  "version": 1,
+  "name": "Пример старой сцены",
+  "environment": { "map": 0, "sunAzimuth": 42, "sunElevation": 52 },
+  "objects": [
+    { "id": "root", "name": "Родитель", "shape": 0, "material": 0, "position": [1, 2, 3], "rotation": [0, 30, 0], "scale": [1, 1, 1], "visible": true },
+    { "id": "child", "name": "Потомок", "shape": 1, "material": 2, "position": [0, 1, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1], "visible": false, "parentId": "root" }
+  ]
+}

@@ -85,41 +85,73 @@ class GLShader {
 }
 
 export class GLMesh {
-  constructor(gl, data) {
+  constructor(gl, data, {checkErrors=false} = {}) {
     this.triangleCount = data.triangleCount;
     this.indexCount = data.indices.length;
     this.wireCount = data.wireIndices ? data.wireIndices.length : 0;
     this.indexGlType = data.use32Bit ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
+    this.vao = this.vbo = this.ibo = this.wireIbo = null;
 
-    this.vao = gl.createVertexArray();
-    gl.bindVertexArray(this.vao);
+    // WebGL reports most failures through the context rather than exceptions.
+    // Project uploads fail closed on an existing error rather than attributing
+    // it to this mesh or silently consuming it and publishing a broken mesh.
+    const check = stage => {
+      if (!checkErrors) return;
+      if (gl.isContextLost()) throw new Error(`WebGL context lost (${stage})`);
+      const error=gl.getError();
+      if (error!==gl.NO_ERROR) throw new Error(`WebGL error ${error} (${stage})`);
+    };
+    check('before mesh upload');
+    const previousVAO=gl.getParameter(gl.VERTEX_ARRAY_BINDING);
+    const previousArrayBuffer=gl.getParameter(gl.ARRAY_BUFFER_BINDING);
+    const restore=()=>{
+      gl.bindVertexArray(previousVAO);
+      gl.bindBuffer(gl.ARRAY_BUFFER,previousArrayBuffer);
+    };
+    try {
+      this.vao = gl.createVertexArray();
+      if (!this.vao) throw new Error('WebGL vertex array allocation failed');
+      gl.bindVertexArray(this.vao);
 
-    this.vbo = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
-    gl.bufferData(gl.ARRAY_BUFFER, data.vertices, gl.STATIC_DRAW);
+      this.vbo = gl.createBuffer();
+      if (!this.vbo) throw new Error('WebGL vertex buffer allocation failed');
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, data.vertices, gl.STATIC_DRAW);
+      check('vertex buffer upload');
 
-    const stride = 32;
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0);
-    gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, stride, 12);
-    gl.enableVertexAttribArray(2);
-    gl.vertexAttribPointer(2, 2, gl.FLOAT, false, stride, 24);
+      const stride = 32;
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 3, gl.FLOAT, false, stride, 12);
+      gl.enableVertexAttribArray(2);
+      gl.vertexAttribPointer(2, 2, gl.FLOAT, false, stride, 24);
 
-    this.ibo = gl.createBuffer();
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, data.indices, gl.STATIC_DRAW);
-
-    if (this.wireCount > 0) {
-      this.wireIbo = gl.createBuffer();
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.wireIbo);
-      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, data.wireIndices, gl.STATIC_DRAW);
+      this.ibo = gl.createBuffer();
+      if (!this.ibo) throw new Error('WebGL index buffer allocation failed');
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);
-    } else {
-      this.wireIbo = null;
-    }
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, data.indices, gl.STATIC_DRAW);
+      check('index buffer upload');
 
-    gl.bindVertexArray(null);
+      if (this.wireCount > 0) {
+        this.wireIbo = gl.createBuffer();
+        if (!this.wireIbo) throw new Error('WebGL wire buffer allocation failed');
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.wireIbo);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, data.wireIndices, gl.STATIC_DRAW);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);
+        check('wire buffer upload');
+      }
+      restore();
+      check('mesh upload completion');
+    } catch (error) {
+      // Preserve the original failure, even if a lost context prevents cleanup.
+      try { restore(); } catch (_) {}
+      for (const [handle,remove] of [[this.vao,'deleteVertexArray'],[this.vbo,'deleteBuffer'],[this.ibo,'deleteBuffer'],[this.wireIbo,'deleteBuffer']]) {
+        if(handle) try {gl[remove](handle);} catch (_) {}
+      }
+      this.vao = this.vbo = this.ibo = this.wireIbo = null;
+      throw error;
+    }
   }
 
   destroy(gl) {
@@ -201,7 +233,7 @@ export class WebGL2Renderer {
 
     this.dummyWhiteTex = this._createDummyWhiteTex(gl);
     this.customHeroMesh = null;
-    this.projectMeshes = new ProjectMeshCache(data => new GLMesh(gl, data), mesh => mesh.destroy(gl));
+    this.projectMeshes = new ProjectMeshCache(data => new GLMesh(gl, data, {checkErrors:true}), mesh => mesh.destroy(gl));
     this.projectTextures = new ProjectTextureCache(gl,{onChange:()=>{this.hasHistory=false;},onError:id=>{if(this.onProjectTextureError)this.onProjectTextureError(id);}});
     this._glassQueue = [];
 

@@ -3,20 +3,28 @@ export class ProjectTextureCache {
   constructor(gl,{makeImage=()=>new Image(),onChange=()=>{},onError=()=>{}}={}) {
     this.gl=gl;this.makeImage=makeImage;this.onChange=onChange;this.onError=onError;this.entries=new Map();
   }
-  sync(assets) {
-    const next=new Map(),created=[];
+  prepare(assets) {
+    const current=this.entries,next=new Map(),created=[];
     try { for(const asset of assets) {
       const spec=asset.gltfMaterial?.texture;if(!spec)continue;
-      const key=JSON.stringify(spec),old=this.entries.get(asset.id);
+      const key=JSON.stringify(spec),old=current.get(asset.id);
       if(old?.key===key)next.set(asset.id,old);
       else {
         const entry={key,spec,texture:null,disposed:false,state:'loading'};next.set(asset.id,entry);created.push(entry);
         this.start(entry,asset.id);
       }
     }} catch(error) {for(const entry of created)this.dispose(entry);throw error;}
-    for(const [id,entry] of this.entries)if(next.get(id)!==entry)this.dispose(entry);
-    this.entries=next;
+    let done=false;
+    return {
+      commit:()=>{
+        if(done || this.entries!==current) throw Error('Устаревшее обновление текстур');
+        done=true;this.entries=next;
+        for(const [id,entry] of current)if(next.get(id)!==entry)this.dispose(entry);
+      },
+      rollback:()=>{if(done)return;done=true;for(const entry of created)this.dispose(entry);}
+    };
   }
+  sync(assets) {const update=this.prepare(assets);try {update.commit();} catch(error) {update.rollback();throw error;}}
   start(entry,id) {
     const gl=this.gl, image=this.makeImage(),spec=entry.spec;
     const fail=()=>{if(entry.disposed)return;entry.state='error';this.onError(id);this.onChange();};

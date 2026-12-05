@@ -2,3 +2,5 @@ __pycache__/
 *.py[cod]
 *.idsig
 .DS_Store
+desktop-studio/node_modules/
+desktop-studio/out/

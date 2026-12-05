@@ -207,52 +207,80 @@ export class WorldMapManager {
     this.mapProxies = [];
   }
 
-  buildMap(mapType, engine) {
-    this.currentMap = Math.max(0, Math.min(4, mapType | 0));
-    // Release previous static GPU batches when switching maps, rather than leaking buffers.
-    for (const batch of this.mapBatches) {
-      if (batch.gpuMesh) batch.gpuMesh.destroy(engine.gl);
-    }
-    this.mapBatches = [];
-    this.mapProxies = [];
-    engine.physics.staticColliders = [];
-
-    const isStudio = this.currentMap === MAP_TYPES.STUDIO;
-    for (const s of engine.satellites) s.visible = isStudio;
-
-    const fy = engine.physics.floorY;
-
-    if (this.currentMap === MAP_TYPES.STUDIO) {
-      engine.physics.arenaBounds = 5.5;
-      engine.floor.material = makeMat([0.24, 0.26, 0.31], 0.06, 0.48, PATTERNS.CHECKER_FLOOR);
-      engine.sunElevationDeg = 52;
-      engine.updateSun();
-      this._buildStudioRing(fy);
-    } else if (this.currentMap === MAP_TYPES.VILLAGE) {
-      engine.physics.arenaBounds = 18.0;
-      engine.floor.material = makeMat([0.22, 0.50, 0.20], 0.0, 0.78, PATTERNS.GRASS_PATH);
-      engine.sunElevationDeg = 46;
-      engine.updateSun();
-      this._buildVillage(fy, engine.physics);
-    } else if (this.currentMap === MAP_TYPES.CITY) {
-      engine.physics.arenaBounds = 22.0;
-      engine.floor.material = makeMat([0.16, 0.17, 0.21], 0.04, 0.52, PATTERNS.CITY_ROAD);
-      engine.sunElevationDeg = 40;
-      engine.updateSun();
-      this._buildLargeCity(fy, engine.physics);
-    } else if (this.currentMap === MAP_TYPES.PARKOUR) {
-      engine.physics.arenaBounds = 16.0;
-      engine.floor.material = makeMat([0.24, 0.26, 0.31], 0.06, 0.48, PATTERNS.CHECKER_FLOOR);
-      engine.sunElevationDeg = 55;
-      engine.updateSun();
-      this._buildParkour(fy, engine.physics);
+  /** Prepare CPU geometry and colliders without touching the current map. */
+  prepareMap(mapType, floorY) {
+    // The staging object inherits the same builders, including any overrides,
+    // but owns its arrays so a failed build cannot clear the visible map.
+    const staged=Object.create(this);
+    staged.currentMap=Math.max(0, Math.min(4, mapType | 0));
+    staged.mapBatches=[];
+    staged.mapProxies=[];
+    const physics={floorY,staticColliders:[],arenaBounds:0};
+    let floorMaterial, sunElevationDeg;
+    if (staged.currentMap === MAP_TYPES.STUDIO) {
+      physics.arenaBounds = 5.5;
+      floorMaterial = makeMat([0.24, 0.26, 0.31], 0.06, 0.48, PATTERNS.CHECKER_FLOOR);
+      sunElevationDeg = 52;
+      staged._buildStudioRing(floorY);
+    } else if (staged.currentMap === MAP_TYPES.VILLAGE) {
+      physics.arenaBounds = 18.0;
+      floorMaterial = makeMat([0.22, 0.50, 0.20], 0.0, 0.78, PATTERNS.GRASS_PATH);
+      sunElevationDeg = 46;
+      staged._buildVillage(floorY, physics);
+    } else if (staged.currentMap === MAP_TYPES.CITY) {
+      physics.arenaBounds = 22.0;
+      floorMaterial = makeMat([0.16, 0.17, 0.21], 0.04, 0.52, PATTERNS.CITY_ROAD);
+      sunElevationDeg = 40;
+      staged._buildLargeCity(floorY, physics);
+    } else if (staged.currentMap === MAP_TYPES.PARKOUR) {
+      physics.arenaBounds = 16.0;
+      floorMaterial = makeMat([0.24, 0.26, 0.31], 0.06, 0.48, PATTERNS.CHECKER_FLOOR);
+      sunElevationDeg = 55;
+      staged._buildParkour(floorY, physics);
     } else {
-      engine.physics.arenaBounds = 22.0;
-      engine.floor.material = makeMat([0.07, 0.08, 0.13], 0.35, 0.22, PATTERNS.CITY_ROAD, 0.4);
-      engine.sunElevationDeg = 14;
-      engine.updateSun();
-      this._buildLargeCyber(fy, engine.physics);
+      physics.arenaBounds = 22.0;
+      floorMaterial = makeMat([0.07, 0.08, 0.13], 0.35, 0.22, PATTERNS.CITY_ROAD, 0.4);
+      sunElevationDeg = 14;
+      staged._buildLargeCyber(floorY, physics);
     }
+    return {currentMap:staged.currentMap,mapBatches:staged.mapBatches,mapProxies:staged.mapProxies,
+      staticColliders:physics.staticColliders,arenaBounds:physics.arenaBounds,floorMaterial,sunElevationDeg};
+  }
+
+  buildMap(mapType, engine) {
+    const prepared=this.prepareMap(mapType,engine.physics.floorY);
+    // All CPU-side work succeeded: publish the new arrays before freeing old GPU
+    // batches. GPU map meshes are still uploaded lazily by the renderer.
+    const previous={currentMap:this.currentMap,mapBatches:this.mapBatches,mapProxies:this.mapProxies,
+      staticColliders:engine.physics.staticColliders,arenaBounds:engine.physics.arenaBounds,
+      floorMaterial:engine.floor.material,sunElevationDeg:engine.sunElevationDeg,
+      sunDir:engine.sunDir ? [engine.sunDir.x,engine.sunDir.y,engine.sunDir.z] : null,
+      satelliteVisibility:engine.satellites.map(s=>s.visible)};
+    try {
+      this.currentMap=prepared.currentMap;
+      this.mapBatches=prepared.mapBatches;
+      this.mapProxies=prepared.mapProxies;
+      engine.physics.staticColliders=prepared.staticColliders;
+      engine.physics.arenaBounds=prepared.arenaBounds;
+      engine.floor.material=prepared.floorMaterial;
+      engine.sunElevationDeg=prepared.sunElevationDeg;
+      for (const satellite of engine.satellites) satellite.visible=prepared.currentMap===MAP_TYPES.STUDIO;
+      engine.updateSun();
+    } catch(error) {
+      this.currentMap=previous.currentMap;
+      this.mapBatches=previous.mapBatches;
+      this.mapProxies=previous.mapProxies;
+      engine.physics.staticColliders=previous.staticColliders;
+      engine.physics.arenaBounds=previous.arenaBounds;
+      engine.floor.material=previous.floorMaterial;
+      engine.sunElevationDeg=previous.sunElevationDeg;
+      if(previous.sunDir && engine.sunDir) {
+        [engine.sunDir.x,engine.sunDir.y,engine.sunDir.z]=previous.sunDir;
+      }
+      engine.satellites.forEach((satellite,index)=>{satellite.visible=previous.satelliteVisibility[index];});
+      throw error;
+    }
+    for (const batch of previous.mapBatches) if (batch.gpuMesh) batch.gpuMesh.destroy(engine.gl);
   }
 
   _addBatch(builder, material) {

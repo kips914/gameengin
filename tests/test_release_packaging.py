@@ -12,7 +12,7 @@ spec.loader.exec_module(package)
 
 class ReleasePackagingTests(unittest.TestCase):
     def populate(self, root):
-        dirs = {'docs', 'pc-benchmark', 'engine', 'studio', 'visual-editor', 'tests', 'tools', 'examples', 'android-test-app'}
+        dirs = {'docs', 'pc-benchmark', 'engine', 'studio', 'visual-editor', 'desktop-studio', 'tests', 'tools', 'examples', 'android-test-app'}
         for rel in package.INCLUDE_PATHS:
             path = root / rel
             if rel in dirs:
@@ -28,7 +28,7 @@ class ReleasePackagingTests(unittest.TestCase):
     def test_complete_archive_excludes_secrets_and_cache(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d); self.populate(root)
-            for rel in ('tools/secret.keystore', 'tools/.env.production', 'tests/test.jks', 'engine/generated.idsig', 'engine/__pycache__/bad.pyc', 'engine/node_modules/x.js'):
+            for rel in ('tools/secret.keystore', 'tools/.env.production', 'tests/test.jks', 'engine/generated.idsig', 'engine/__pycache__/bad.pyc', 'engine/node_modules/x.js', 'desktop-studio/out/studio.exe'):
                 path = root / rel; path.parent.mkdir(parents=True, exist_ok=True); path.write_text('secret')
             out = root / 'result.zip'
             count = package.package(str(root), str(out))
@@ -37,7 +37,7 @@ class ReleasePackagingTests(unittest.TestCase):
                 self.assertEqual(count, len(names)); self.assertIsNone(archive.testzip())
                 self.assertIn('AstraForge3D-Engine/docs/native-validation.md', names)
                 self.assertIn('AstraForge3D-Engine/tools/prepare_project_meshes.mjs', names)
-                self.assertFalse(any('secret' in n or '.env' in n or n.endswith(('.jks', '.idsig', '.pyc')) or 'node_modules' in n for n in names))
+                self.assertFalse(any('secret' in n or '.env' in n or n.endswith(('.jks', '.idsig', '.pyc')) or 'node_modules' in n or 'desktop-studio/out/' in n for n in names))
                 self.assertEqual(archive.read('AstraForge3D-Engine/README.md'), (root / 'README.md').read_bytes())
 
     def test_failure_preserves_previous_archive(self):

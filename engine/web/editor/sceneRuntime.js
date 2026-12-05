@@ -35,32 +35,15 @@ export function applyProjectToEngine(engine, data, {simulate=false} = {}) {
   if (simulate && !engine.physics) throw Error('Физический мир недоступен');
   if (project.assets.length && !engine.renderer.projectMeshes) throw Error('Ресурсы моделей недоступны в рендерере');
   if (project.assets.some(a=>a.gltfMaterial?.texture) && !engine.renderer.projectTextures) throw Error('Текстуры моделей недоступны в рендерере');
-  // Upload before replacing the previous scene.
-  if (engine.renderer.projectMeshes) engine.renderer.projectMeshes.sync(project.assets);
-  if (engine.renderer.projectTextures) engine.renderer.projectTextures.sync(project.assets);
-  engine.projectAnimation=null;
-  engine.entities=engine.entities.filter(e=>!e.isProjectObject);
-  engine.hero.visible=false;
-  if(engine.worldMap.currentMap!==project.environment.map)engine.loadMap(project.environment.map);
-  for(const sat of engine.satellites)sat.visible=false;
-  engine.setTrafficLoadLevel(0);
-  engine.sunAzimuthDeg=project.environment.sunAzimuth;
-  engine.sunElevationDeg=project.environment.sunElevation;
-  engine.updateSun();
-  if(engine.physics) {
-    const showcaseBodies=new Set([engine.hero.rigidBody,...engine.satellites.map(s=>s.rigidBody)]);
-    engine.physics.bodies=engine.physics.bodies.filter(b=>!b.isProjectBody && !showcaseBodies.has(b));
-    engine.physics.gravityEnabled=simulate;
-    engine.physics.fixedStepEnabled=simulate;
-    engine.physics.resetAccumulator();
-  } else if(simulate) throw Error('Физический мир недоступен');
-
+  // Construct project-owned data without altering the live scene or consuming IDs.
+  const projectEntities=[], projectBodies=[];
+  let nextId=engine.nextId;
   for(const o of project.objects) {
     const asset=o.assetId ? project.assets.find(a=>a.id===o.assetId) : null;
     const gm=asset?.gltfMaterial;
     const material=gm ? {key:'gltf',name:'glTF',albedo:gm.baseColor.slice(),metallic:gm.metallic,roughness:gm.roughness,
       transmission:0,ior:1.5,clearcoat:0,emissive:gm.emissive.slice(),patternType:0} : cloneMaterial(MATERIAL_PRESETS[o.material]);
-    const e=new Entity3D(engine.nextId++,o.name,o.assetId ? CUSTOM_MODEL_MESH_TYPE : o.shape,material);
+    const e=new Entity3D(nextId++,o.name,o.assetId ? CUSTOM_MODEL_MESH_TYPE : o.shape,material);
     e.projectGltfMaterial=!!gm; e.projectDoubleSided=gm?.doubleSided??true;
     const world=transforms.get(o.id), m=world.matrix.m;
     e.isProjectObject=true;e.projectId=o.id;e.projectAssetId=o.assetId;e.visible=world.visible;
@@ -84,16 +67,54 @@ export function applyProjectToEngine(engine, data, {simulate=false} = {}) {
       body.isProjectBody=true;body.position.copyFrom(e.position);body.rotation.copyFrom(e.rotation);
       body.restitution=component.restitution;body.staticFriction=component.friction;body.dynamicFriction=component.friction;
       if(component.mode==='static')body.setKinematic(true);
-      body.updateAxesAndAABB(); e.rigidBody=body;engine.physics.bodies.push(body);
+      body.updateAxesAndAABB(); e.rigidBody=body;projectBodies.push(body);
       // Dynamic bodies have uniform root scale, so the normal engine transform path is exact.
       if(component.mode==='dynamic') e.updateMatrix=Entity3D.prototype.updateMatrix;
     }
-    engine.entities.push(e);
+    projectEntities.push(e);
   }
+  let animation=null;
   if (simulate && project.objects.some(o=>o.components.some(c=>c.type==='TransformAnimation'))) {
-    engine.projectAnimation=new SceneAnimator(project,engine.entities.filter(e=>e.isProjectObject));
-    engine.projectAnimation.update(0);
+    animation=new SceneAnimator(project,projectEntities);
+    animation.update(0);
   }
-  engine.renderer.hasHistory=false;
+  // Built-in caches stage both updates before old GPU resources are released.
+  // Custom legacy renderers exposing only sync() retain their prior behaviour.
+  const updates=[];
+  try {
+    for(const cache of [engine.renderer.projectMeshes,engine.renderer.projectTextures]) {
+      if(!cache)continue;
+      if(typeof cache.prepare==='function')updates.push(cache.prepare(project.assets));
+      else cache.sync(project.assets);
+    }
+  } catch(error) {
+    for(const update of updates.reverse())update.rollback();
+    throw error;
+  }
+  try {
+    // Map/traffic updates have their own side effects and are not transactional.
+    if(engine.worldMap.currentMap!==project.environment.map)engine.loadMap(project.environment.map);
+    engine.setTrafficLoadLevel(0);
+    engine.sunAzimuthDeg=project.environment.sunAzimuth;
+    engine.sunElevationDeg=project.environment.sunElevation;
+    engine.updateSun();
+    if(engine.physics) {
+      const showcaseBodies=new Set([engine.hero.rigidBody,...engine.satellites.map(s=>s.rigidBody)]);
+      engine.physics.bodies=engine.physics.bodies.filter(b=>!b.isProjectBody && !showcaseBodies.has(b)).concat(projectBodies);
+      engine.physics.gravityEnabled=simulate;
+      engine.physics.fixedStepEnabled=simulate;
+      engine.physics.resetAccumulator();
+    }
+    for(const update of updates)update.commit();
+    engine.entities=engine.entities.filter(e=>!e.isProjectObject).concat(projectEntities);
+    engine.nextId=nextId;
+    engine.hero.visible=false;
+    for(const sat of engine.satellites)sat.visible=false;
+    engine.projectAnimation=animation;
+    engine.renderer.hasHistory=false;
+  } catch(error) {
+    for(const update of updates.reverse())update.rollback();
+    throw error;
+  }
   return project;
 }

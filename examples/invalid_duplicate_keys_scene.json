@@ -1,0 +1,8 @@
+{
+  "format": "AstraForgeScene",
+  "version": 6,
+  "name": "Пример ошибки: повторный ключ",
+  "environment": { "map": 0, "map": 1, "sunAzimuth": 42, "sunElevation": 52 },
+  "objects": [],
+  "assets": []
+}

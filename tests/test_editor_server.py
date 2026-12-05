@@ -64,6 +64,18 @@ class EditorServerTests(unittest.TestCase):
             try:
                 with patch.dict(os.environ,{'ANDROID_NDK_HOME':str(ndk),'ANDROID_NDK_ROOT':''}),patch.object(server_module.platform,'system',return_value='Linux'),patch.object(server_module.subprocess,'run',side_effect=fake_build),patch.object(server_module.Path,'home',return_value=temp):
                     info=get_info();self.assertFalse(info['apkNativeCore'])
+                    # Reject ambiguous input before dispatch, including fields
+                    # unknown to the current schema; do not start the builder.
+                    bad_payloads=[
+                        ((ROOT/'examples/invalid_duplicate_keys_scene.json').read_bytes(),b'Duplicate JSON key'),
+                        (b'{"metadata":{"a":1,"\\u0061":2}}',b'Duplicate JSON key'),
+                        (b'['*129+b'0'+b']'*129,b'JSON nesting exceeds'),
+                        (b'{"metadata":NaN}',b'Invalid JSON constant'),
+                        (b'\xff',b'Invalid project')]
+                    for payload,expected in bad_payloads:
+                        req=Request(base+'/api/editor-build/exe',payload,headers={'Origin':base,'X-Astra-Token':info['token'],'Content-Type':'application/json'},method='POST')
+                        with self.assertRaises(HTTPError) as bad:urlopen(req)
+                        self.assertEqual(bad.exception.code,400);self.assertIn(expected,bad.exception.read());self.assertEqual(commands,[])
                     with self.assertRaises(HTTPError) as err:build(scene,info['token'])
                     self.assertEqual(err.exception.code,400);self.assertIn(b'Android NDK',err.exception.read());self.assertEqual(commands,[])
                     script=json.loads((ROOT/'examples/native_script_scene.json').read_text())

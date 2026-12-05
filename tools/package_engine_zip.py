@@ -5,10 +5,10 @@ import tempfile
 import zipfile
 
 INCLUDE_PATHS = [
-    "ИНСТРУКЦИЯ.md", "README.md", "RELEASE_NOTES_v3.5.0.md", "RELEASE_NOTES_v3.5.9.md", "RELEASE_NOTES_v3.6.0.md", "docs",
+    "ИНСТРУКЦИЯ.md", "README.md", "RELEASE_NOTES_v3.5.0.md", "RELEASE_NOTES_v3.5.9.md", "RELEASE_NOTES_v3.6.0.md", "RELEASE_NOTES_v3.6.1.md", "docs",
     "AstraForge3D-Studio-PC.exe", "AstraForge3D-PC-Benchmark.exe",
     "AstraForge3D-TestApp-Dev.apk", "AstraForge3D-TestApp.apk",
-    "pc-benchmark", "engine", "studio", "visual-editor", "tests", "tools", "examples", "android-test-app",
+    "pc-benchmark", "engine", "studio", "visual-editor", "desktop-studio", "tests", "tools", "examples", "android-test-app",
 ]
 REQUIRED_ENTRIES = [
     'ИНСТРУКЦИЯ.md', 'README.md', 'RELEASE_NOTES_v3.5.9.md', 'RELEASE_NOTES_v3.6.0.md', 'docs/native-validation.md',
@@ -39,7 +39,7 @@ def package(root: str, out_zip: str) -> int:
                     count += 1
                 elif os.path.isdir(full):
                     for dirpath, dirnames, filenames in os.walk(full):
-                        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not os.path.islink(os.path.join(dirpath, d)))
+                        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not (rel == 'desktop-studio' and d == 'out') and not os.path.islink(os.path.join(dirpath, d)))
                         for fn in sorted(filenames):
                             if fn.endswith(SKIP_SUFFIXES) or fn.startswith('.env'):
                                 continue

@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import struct
 import tempfile
@@ -21,6 +22,89 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 # Keep in sync with the editor file and build-request limits.
 MAX_PROJECT_BYTES = 16 * 1024 * 1024
+
+# Match the editor import guard. Unknown metadata is scanned too: duplicate
+# keys there must not silently change meaning when re-serialized or built.
+MAX_PROJECT_JSON_DEPTH = 128
+MAX_PROJECT_JSON_KEYS = 100000
+
+
+def parse_project_json(raw):
+    """Parse bounded UTF-8 JSON, rejecting duplicate keys before building.
+
+    This is a syntax/ambiguity guard, not the scene schema validator. Positions
+    in diagnostics are 1-based Python Unicode character positions, not bytes.
+    """
+    if not isinstance(raw, bytes): raise ValueError('Expected UTF-8 project bytes')
+    if len(raw) > MAX_PROJECT_BYTES: raise ValueError('Project exceeds 16 MiB')
+    text=raw.decode('utf-8')
+    stack=[]  # None for array; dict for an object and its keys
+    keys=0;i=0;length=len(text)
+    while i<length:
+        ch=text[i]
+        if ch=='"':
+            start=i;i+=1
+            while i<length:
+                if text[i]=='\\': i+=2;continue
+                if text[i]=='"': i+=1;break
+                i+=1
+            current=stack[-1] if stack else None
+            if current is not None and current['expect_key']:
+                keys+=1
+                if keys>MAX_PROJECT_JSON_KEYS: raise ValueError('Too many JSON keys (maximum %d)' % MAX_PROJECT_JSON_KEYS)
+                key=json.loads(text[start:i])
+                if key in current['keys']:
+                    label=json.dumps(key[:80]+('...' if len(key)>80 else ''),ensure_ascii=True)
+                    raise ValueError('Duplicate JSON key %s (character %d)' % (label,start+1))
+                current['keys'].add(key);current['expect_key']=False
+            continue
+        if ch in '{[':
+            if len(stack)>=MAX_PROJECT_JSON_DEPTH: raise ValueError('JSON nesting exceeds %d levels' % MAX_PROJECT_JSON_DEPTH)
+            stack.append({'keys':set(),'expect_key':True} if ch=='{' else None)
+        elif ch in '}]':
+            # Leave structural correctness to json.loads below.
+            if stack: stack.pop()
+        elif ch==',' and stack and stack[-1] is not None: stack[-1]['expect_key']=True
+        i+=1
+    def invalid_constant(token): raise ValueError('Invalid JSON constant: '+token)
+    return json.loads(text,parse_constant=invalid_constant)
+
+
+def read_project_file(path):
+    """Bound the read even if the input file grows after a size check."""
+    with path.open('rb') as source: raw=source.read(MAX_PROJECT_BYTES+1)
+    return parse_project_json(raw)
+
+
+def check_output_is_not_source(project_path, out_path):
+    """Prevent the CLI from overwriting the source project, including aliases."""
+    source=Path(project_path);output=Path(out_path)
+    if source.resolve()==output.resolve() or (output.exists() and os.path.samefile(source,output)):
+        raise ValueError('Output must not overwrite the source project')
+
+
+def publish_build_atomically(built, out):
+    """Copy a successful build beside its destination, then replace it.
+
+    Before replacement, a copy/flush failure leaves the destination intact.
+    The caller resolves the destination and creates its parent first. A process
+    killed mid-build can leave a private staging directory; power-loss durability
+    and filesystem-specific rename behaviour are not guaranteed.
+    """
+    built=Path(built);out=Path(out)
+    # shutil.copyfile used to preserve an existing output's ordinary mode bits.
+    # Exclude special bits; the new inode must not inherit setuid/setgid/sticky.
+    try: previous_mode=stat.S_IMODE(out.stat().st_mode) & 0o777
+    except FileNotFoundError: previous_mode=None
+    with tempfile.TemporaryDirectory(prefix='.astraforge-output-',dir=out.parent) as temp:
+        staged=Path(temp)/'artifact'
+        # 'xb' applies the caller's umask for a new file, unlike mkstemp's 0600.
+        with built.open('rb') as source, staged.open('xb') as destination:
+            shutil.copyfileobj(source,destination,1024*1024)
+            destination.flush()
+            os.fsync(destination.fileno())
+        if previous_mode is not None: os.chmod(staged,previous_mode)
+        os.replace(staged,out)
 
 
 def component(obj, kind):
@@ -540,7 +624,7 @@ def build(data, target, out, keystore=None, native_core=False, native_script=Fal
             if keystore: env['ASTRA_DEBUG_KEYSTORE']=str(Path(keystore).resolve())
             cmd=['bash',str(work/'tools'/'build_apk.sh')]; built=work/'AstraForge3D-TestApp.apk'
         subprocess.run(cmd, cwd=work, env=env, check=True)
-        shutil.copyfile(built,out)
+        publish_build_atomically(built,out)
     return out
 
 
@@ -555,8 +639,9 @@ def main():
     args=parser.parse_args()
     if args.project.stat().st_size > MAX_PROJECT_BYTES: parser.error('Project exceeds 16 MiB')
     try:
-        print('Built:',build(json.loads(args.project.read_text(encoding='utf-8')),args.target,args.out,args.debug_keystore,args.native_core,args.native_script_core,args.allow_scripts))
-    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+        check_output_is_not_source(args.project,args.out)
+        print('Built:',build(read_project_file(args.project),args.target,args.out,args.debug_keystore,args.native_core,args.native_script_core,args.allow_scripts))
+    except (ValueError, OSError, RuntimeError, subprocess.CalledProcessError) as exc:
         parser.exit(1,f'Build failed: {exc}\n')
 
 if __name__=='__main__': main()

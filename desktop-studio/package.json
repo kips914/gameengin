@@ -1,0 +1,27 @@
+{
+  "name": "astraforge-studio",
+  "version": "4.0.0-dev.1",
+  "private": true,
+  "description": "Experimental desktop shell for the AstraForge scene editor",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis portable --x64"
+  },
+  "devDependencies": {
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "org.astraforge.studio.dev",
+    "productName": "AstraForge Studio Dev",
+    "directories": { "output": "out" },
+    "files": ["main.cjs", "preload.cjs", "resource-policy.cjs", "scene-save.cjs", "package.json"],
+    "extraResources": [
+      { "from": "../visual-editor", "to": "studio-data/visual-editor", "filter": ["**/*"] },
+      { "from": "../engine/web", "to": "studio-data/engine/web", "filter": ["**/*"] }
+    ],
+    "win": { "target": ["nsis", "portable"] },
+    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true }
+  }
+}

@@ -63,9 +63,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             length=int(self.headers.get('Content-Length','0'))
             if length<=0 or length>MAX_BUILD_REQUEST_BYTES: return self.send_error(413)
             project=self.rfile.read(length)
-            data=json.loads(project)
             sys.path.insert(0,str(ROOT/'tools'))
             import build_scene
+            data=build_scene.parse_project_json(project)
             build_scene.validate(data)
             scripted=any(build_scene.component(o,'Script') for o in data['objects'])
             if scripted and self.headers.get('X-Astra-Allow-Scripts')!='yes': raise ValueError('Scripted scene requires explicit consent')
