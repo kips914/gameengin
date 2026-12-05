@@ -1,0 +1,9 @@
+{
+  "format": "AstraForgeBuildSettings",
+  "version": 1,
+  "env": {
+    "ASTRA_ZIG_BIN": "/opt/zig/zig",
+    "ANDROID_SDK_ROOT": "/opt/android-sdk",
+    "ANDROID_NDK_HOME": "/opt/android-ndk"
+  }
+}

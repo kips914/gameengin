@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {Mat4,Vec3} from '../engine/web/core/math3d.js';
+import {pickProjectObject,focusProjectObject} from '../engine/web/editor/viewportPick.js';
+const matrix=new Mat4();
+const item=(id,z,options={})=>({isProjectObject:true,visible:true,projectId:id,position:{x:0,y:0,z},getBoundingRadius:()=>0.25,...options});
+const objects=[item('far',2),item('hidden',-0.5,{visible:false}),item('map',-0.5,{isProjectObject:false}),item('near',0)];
+assert.equal(pickProjectObject(objects,matrix,50,50,100,100),'near');
+assert.equal(pickProjectObject(objects,matrix,0,0,100,100),null);
+assert.equal(pickProjectObject(objects,matrix,-1,0,100,100),null);
+assert.equal(pickProjectObject(objects,matrix,0,0,0,100),null);
+assert.equal(pickProjectObject([item('invalid',0,{getBoundingRadius:()=>NaN})],matrix,50,50,100,100),null);
+assert.equal(pickProjectObject([item('behind',-3)],matrix,50,50,100,100),null);
+const camera={target:new Vec3(),distance:8};
+focusProjectObject(camera,item('near',7));assert.deepEqual([camera.target.x,camera.target.y,camera.target.z],[0,0,7]);assert.equal(camera.distance,1.5);
+focusProjectObject(camera,item('large',0,{getBoundingRadius:()=>100}));assert.equal(camera.distance,28);
+assert.throws(()=>focusProjectObject(camera,item('broken',0,{getBoundingRadius:()=>NaN})),/границы/);
+assert.throws(()=>focusProjectObject(camera,null),/недоступен/);

@@ -121,13 +121,18 @@ export function newProject(name = 'Новая сцена') {
 }
 /** Transactional commands with bounded undo / redo. Snapshots contain authoring data only. */
 export class SceneProject {
-  constructor(data = newProject()) { this.data = validateProject(data); this.undoStack = []; this.redoStack = []; }
+  constructor(data = newProject()) {
+    this.data = validateProject(data); this.undoStack = []; this.redoStack = [];
+    // Opaque state identities survive undo/redo without hashing large assets.
+    this.state = Object.freeze({}); this.undoStates = []; this.redoStates = [];
+  }
   commit(fn) {
     const before=clone(this.data), next=clone(before);
     fn(next); const valid=validateProject(next);
     if (JSON.stringify(before) === JSON.stringify(valid)) return;
-    this.undoStack.push(before); if(this.undoStack.length>100) this.undoStack.shift();
-    this.data=valid; this.redoStack=[];
+    this.undoStack.push(before);this.undoStates.push(this.state);
+    if(this.undoStack.length>100) {this.undoStack.shift();this.undoStates.shift();}
+    this.data=valid;this.state=Object.freeze({});this.redoStack=[];this.redoStates=[];
   }
   static fromJSON(text) { return new SceneProject(JSON.parse(text)); }
   getObject(id) { const object=this.data.objects.find(x=>x.id===id); return object ? clone(object) : null; }
@@ -137,13 +142,50 @@ export class SceneProject {
     this.commit(p=>{const o=p.objects.find(x=>x.id===id); if(!o) throw Error('Объект не найден');
       const copy=clone(o); copy.id=newId; copy.name=(copy.name+' копия').slice(0,100); p.objects.push(copy);});
   }
+  /** Duplicate a hierarchy in one undoable transaction; model assets stay shared. */
+  duplicateSubtree(id, allocateId) {
+    if(typeof allocateId!=='function')throw Error('Нужен генератор идентификаторов');
+    this.commit(p=>{
+      const root=p.objects.find(o=>o.id===id);if(!root)throw Error('Объект не найден');
+      const included=new Set([id]);let changed=true;
+      while(changed) {changed=false;for(const o of p.objects)if(o.parentId && included.has(o.parentId) && !included.has(o.id)){included.add(o.id);changed=true;}}
+      const originals=p.objects.filter(o=>included.has(o.id));
+      if(p.objects.length+originals.length>MAX_OBJECTS)throw Error(`Максимум объектов: ${MAX_OBJECTS}`);
+      const ids=new Set(p.objects.map(o=>o.id)),remap=new Map();
+      for(const o of originals) {
+        const newId=allocateId(o.id);
+        if(typeof newId!=='string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(newId) || ids.has(newId))throw Error('Некорректный или повторяющийся ID копии');
+        ids.add(newId);remap.set(o.id,newId);
+      }
+      for(const o of originals) {
+        const copy=clone(o);copy.id=remap.get(o.id);
+        if(o.id===id) {copy.name=(o.name+' копия').slice(0,100);copy.position[0]=Math.min(1000,copy.position[0]+1);}
+        if(remap.has(o.parentId))copy.parentId=remap.get(o.parentId);
+        p.objects.push(copy);
+      }
+    });
+  }
   setTransform(id, transform) {
     const allowed={}; for(const key of ['position','rotation','scale']) if(key in transform) allowed[key]=transform[key];
     this.update(id,allowed);
   }
   clear() { this.commit(p=>{p.objects=[];p.assets=[];}); }
+  addAsset(asset) { this.commit(p=>{p.assets.push(clone(asset));}); }
   addObjAsset(asset, object) {
     this.commit(p=>{p.assets.push(clone(asset));p.objects.push({...clone(object),assetId:asset.id});});
+  }
+  addAssetInstance(assetId, object) {
+    this.commit(p=>{
+      if(!p.assets.some(a=>a.id===assetId))throw Error('Ресурс модели не найден');
+      p.objects.push({...clone(object),assetId});
+    });
+  }
+  removeUnusedAsset(assetId) {
+    this.commit(p=>{
+      if(!p.assets.some(a=>a.id===assetId))throw Error('Ресурс модели не найден');
+      if(p.objects.some(o=>o.assetId===assetId))throw Error('Ресурс используется объектами сцены');
+      p.assets=p.assets.filter(a=>a.id!==assetId);
+    });
   }
   // Unreferenced assets can safely be removed; referenced meshes are shared by duplicates.
   pruneAssets() { this.commit(p=>{const used=new Set(p.objects.map(o=>o.assetId));p.assets=p.assets.filter(a=>used.has(a.id));}); }
@@ -158,9 +200,13 @@ export class SceneProject {
   addComponent(id,component) { this.commit(p=>{const o=p.objects.find(x=>x.id===id); if(!o) throw Error('Объект не найден'); o.components.push(clone(component));}); }
   updateComponent(id,type,changes) { this.commit(p=>{const o=p.objects.find(x=>x.id===id), c=o?.components.find(x=>x.type===type); if(!c) throw Error('Компонент не найден'); Object.assign(c,clone(changes));}); }
   removeComponent(id,type) { this.commit(p=>{const o=p.objects.find(x=>x.id===id); if(!o || !o.components.some(x=>x.type===type)) throw Error('Компонент не найден'); o.components=o.components.filter(x=>x.type!==type);}); }
+  setName(name) {
+    if(typeof name!=='string' || !name.trim())throw Error('Укажите имя сцены');
+    this.commit(p=>{p.name=name.trim();});
+  }
   setEnvironment(changes) { this.commit(p=>Object.assign(p.environment,clone(changes))); }
-  undo() { if(!this.undoStack.length)return false; this.redoStack.push(clone(this.data)); this.data=this.undoStack.pop(); return true; }
-  redo() { if(!this.redoStack.length)return false; this.undoStack.push(clone(this.data)); this.data=this.redoStack.pop(); return true; }
+  undo() { if(!this.undoStack.length)return false; this.redoStack.push(clone(this.data));this.redoStates.push(this.state);this.data=this.undoStack.pop();this.state=this.undoStates.pop();return true; }
+  redo() { if(!this.redoStack.length)return false; this.undoStack.push(clone(this.data));this.undoStates.push(this.state);this.data=this.redoStack.pop();this.state=this.redoStates.pop();return true; }
   serialize() { return JSON.stringify(this.data,null,2); }
 }
 export function createObject(id, name = 'Объект', shape = 0, material = 0) {

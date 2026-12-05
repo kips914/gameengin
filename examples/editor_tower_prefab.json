@@ -1,0 +1,15 @@
+{
+  "format": "AstraForgePrefab",
+  "version": 1,
+  "scene": {
+    "format": "AstraForgeScene",
+    "version": 6,
+    "name": "Prefab",
+    "environment": {"map": 0, "sunAzimuth": 42, "sunElevation": 52},
+    "objects": [
+      {"id":"tower_base","name":"Основание башни","shape":0,"material":0,"position":[0,0,0],"rotation":[0,0,0],"scale":[1,1,1],"visible":true,"parentId":null,"components":[],"assetId":null},
+      {"id":"tower_top","name":"Верх башни","shape":1,"material":1,"position":[0,1.5,0],"rotation":[0,0,0],"scale":[0.5,0.5,0.5],"visible":true,"parentId":"tower_base","components":[],"assetId":null}
+    ],
+    "assets": []
+  }
+}

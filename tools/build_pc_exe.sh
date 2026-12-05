@@ -5,7 +5,10 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-if [ -x "/tmp/zig-venv/bin/python" ]; then
+if [ -n "${ASTRA_ZIG_BIN:-}" ]; then
+  if [ ! -x "$ASTRA_ZIG_BIN" ] || [ -d "$ASTRA_ZIG_BIN" ]; then echo "Configured ASTRA_ZIG_BIN is not executable: $ASTRA_ZIG_BIN" >&2; exit 1; fi
+  ZIG_CMD=("$ASTRA_ZIG_BIN")
+elif [ -x "/tmp/zig-venv/bin/python" ]; then
   ZIG_CMD=("/tmp/zig-venv/bin/python" "-m" "ziglang")
 elif command -v zig >/dev/null 2>&1; then
   ZIG_CMD=("zig")

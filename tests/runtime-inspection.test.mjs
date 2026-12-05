@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {inspectRuntimeEntity,formatRuntimeInspection} from '../engine/web/editor/runtimeInspection.js';
+assert.equal(inspectRuntimeEntity(null),null);
+assert.equal(inspectRuntimeEntity({isProjectObject:false,projectId:'x'}),null);
+const body={isKinematic:false,linearVelocity:{x:1,y:-2,z:3}};
+const entity={isProjectObject:true,projectId:'item',position:{x:3,y:4,z:5},rigidBody:body};
+const snapshot=inspectRuntimeEntity(entity);
+assert.deepEqual(snapshot,{id:'item',worldPosition:[3,4,5],linearVelocity:[1,-2,3],physics:'dynamic'});
+entity.position.x=10;body.linearVelocity.x=99;assert.equal(snapshot.worldPosition[0],3);assert.equal(snapshot.linearVelocity[0],1);
+assert.match(formatRuntimeInspection(snapshot),/3\.000 \/ 4\.000 \/ 5\.000/);
+assert.equal(inspectRuntimeEntity({...entity,rigidBody:{isKinematic:true,linearVelocity:{x:NaN,y:0,z:0}}}).linearVelocity,null);
+assert.match(formatRuntimeInspection(null),/недоступен/);

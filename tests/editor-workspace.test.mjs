@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict';
+import {EditorLog} from '../engine/web/editor/editorLog.js';
+import {SceneProject,createObject,newProject} from '../engine/web/editor/sceneProject.js';
+
+const log=new EditorLog(2);
+log.add('info','Открыт проект',0);log.add('warning','Проблема\0ресурса',1000);log.add('error','Ошибка',2000);
+const snapshot=log.snapshot();
+assert.equal(snapshot.format,'AstraForgeEditorLog');assert.equal(snapshot.dropped,1);
+assert.deepEqual(snapshot.entries.map(e=>e.level),['warning','error']);assert.match(snapshot.entries[0].message,/\?/);
+snapshot.entries[0].message='changed';assert.notEqual(log.snapshot().entries[0].message,'changed');
+log.clear();assert.equal(log.snapshot().entries.length,0);assert.equal(log.snapshot().dropped,0);
+assert.throws(()=>log.add('unknown','bad'));assert.throws(()=>new EditorLog(0));
+
+const src='v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3';
+const asset={id:'mesh',name:'Треугольник',format:'obj',source:src};
+const project=new SceneProject({...newProject(),assets:[asset]});
+project.addAssetInstance('mesh',createObject('first','Модель'));
+project.addAssetInstance('mesh',createObject('second','Модель 2'));
+assert.equal(project.data.assets.length,1);assert.equal(project.data.objects.length,2);
+assert.equal(project.getObject('first').assetId,'mesh');assert.equal(project.getObject('second').assetId,'mesh');
+assert.throws(()=>project.removeUnusedAsset('mesh'),/используется/);
+assert.throws(()=>project.addAssetInstance('missing',createObject('bad')),/не найден/);
+assert.equal(project.data.objects.length,2);project.undo();assert.equal(project.data.objects.length,1);
+project.redo();assert.equal(project.data.objects.length,2);
+const reloaded=SceneProject.fromJSON(project.serialize());assert.deepEqual(reloaded.data,project.data);
+// Removal of a library-only resource is undoable and never deletes a used one.
+const library=new SceneProject();library.addAsset(asset);
+assert.equal(library.data.objects.length,0);
+library.removeUnusedAsset('mesh');assert.equal(library.data.assets.length,0);
+library.undo();assert.equal(library.data.assets.length,1);
+const tree=new SceneProject({...newProject(),assets:[asset]});
+tree.add(createObject('root','Корень'));tree.addAssetInstance('mesh',{...createObject('child','Модель'),parentId:'root'});
+tree.add({...createObject('leaf','Лист'),parentId:'child'});
+tree.duplicateSubtree('root',id=>`copy_${id}`);
+assert.equal(tree.data.objects.length,6);assert.equal(tree.getObject('copy_child').parentId,'copy_root');
+assert.equal(tree.getObject('copy_leaf').parentId,'copy_child');assert.equal(tree.getObject('copy_child').assetId,'mesh');
+assert.equal(tree.data.assets.length,1);assert.deepEqual(tree.getObject('copy_root').position,[1,0,0]);
+tree.undo();assert.equal(tree.data.objects.length,3);tree.redo();assert.equal(tree.data.objects.length,6);
+const before=tree.serialize();assert.throws(()=>tree.duplicateSubtree('root',()=> 'root'),/повторяющийся/);assert.equal(tree.serialize(),before);
+assert.throws(()=>tree.duplicateSubtree('missing',()=> 'new_id'),/не найден/);
+tree.setName('  Новая сцена  ');assert.equal(tree.data.name,'Новая сцена');
+assert.throws(()=>tree.setName('   '),/имя сцены/);tree.undo();assert.equal(tree.data.name,newProject().name);
+console.log('Editor log, shared model assets and hierarchy duplication');

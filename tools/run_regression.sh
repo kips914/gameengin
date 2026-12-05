@@ -19,7 +19,7 @@ if [[ ! -x "$JAVA" || ! -f "$ECJ" || ! -f "$ANDROID" || ! -f "$JNI/jni.h" || ! -
   echo 'WARNING: JDK/SDK or JNI headers missing; several Java/JNI tests may skip.' >&2
 fi
 shopt -s nullglob
-tests=(tests/*.test.mjs)
+tests=(tests/*.test.mjs tests/*.test.cjs)
 if (( ${#tests[@]} == 0 )); then echo 'No JavaScript tests found' >&2; exit 1; fi
 for test in "${tests[@]}"; do echo "=== $test"; node "$test"; done
 python3 -m unittest discover -s tests -p 'test_*.py' -v

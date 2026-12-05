@@ -1,0 +1,24 @@
+import assert from 'node:assert/strict';
+import {SceneProject,createObject} from '../engine/web/editor/sceneProject.js';
+
+const scene=new SceneProject(),initial=scene.state;
+scene.setName(scene.data.name);assert.equal(scene.state,initial,'no-op must not create a new state');
+assert.throws(()=>scene.setName(''));assert.equal(scene.state,initial,'failed edit keeps state');
+scene.add(createObject('a'));const added=scene.state;
+scene.setName('Saved');const saved=scene.state;
+scene.setName('Changed');const changed=scene.state;
+assert.notEqual(changed,saved);
+assert.equal(scene.undo(),true);assert.equal(scene.state,saved);assert.equal(scene.data.name,'Saved');
+assert.equal(scene.undo(),true);assert.equal(scene.state,added);
+assert.equal(scene.redo(),true);assert.equal(scene.state,saved);
+assert.equal(scene.redo(),true);assert.equal(scene.state,changed);
+scene.undo();scene.setName('New branch');assert.notEqual(scene.state,changed);assert.equal(scene.redo(),false);
+const other=new SceneProject();assert.notEqual(other.state,initial);
+const bounded=new SceneProject();
+for(let i=0;i<105;i++)bounded.setName(`Name ${i}`);
+assert.equal(bounded.undoStack.length,100);assert.equal(bounded.undoStates.length,100);
+for(let i=0;i<100;i++)assert.equal(bounded.undo(),true);
+assert.equal(bounded.undo(),false);assert.equal(bounded.redoStack.length,100);
+for(let i=0;i<100;i++)assert.equal(bounded.redo(),true);
+assert.equal(bounded.redo(),false);assert.equal(bounded.data.name,'Name 104');
+console.log('Scene history state identities OK');

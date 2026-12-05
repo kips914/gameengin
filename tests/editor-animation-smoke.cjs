@@ -1,0 +1,50 @@
+// Browser integration scenario, intentionally not executed in this change.
+const {chromium}=require('playwright-core');
+const assert=require('node:assert/strict');
+(async()=>{
+  const browser=await chromium.launch({executablePath:process.env.CHROME_BIN,headless:true,args:['--no-sandbox','--disable-dev-shm-usage','--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+  try {
+    const page=await browser.newPage({viewport:{width:1280,height:800},acceptDownloads:true});
+    const errors=[];page.on('pageerror',error=>errors.push(error.message));
+    await page.goto((process.env.EDITOR_UI_URL||'http://127.0.0.1:8123')+'/visual-editor/index.html',{waitUntil:'domcontentloaded'});
+    await page.locator('#add').click();
+    await page.locator('#hierarchySearch').fill('нет такого объекта');assert.equal(await page.locator('#hierarchy button').count(),0);
+    assert.equal(await page.locator('#hierarchyNoMatches').isVisible(),true);
+    await page.locator('#hierarchySearch').press('Escape');assert.equal(await page.locator('#hierarchy button').count(),1);
+    await page.locator('#snapEnabled').check();await page.getByLabel('position X').fill('1.26');await page.getByLabel('position X').blur();
+    assert.equal(await page.getByLabel('position X').inputValue(),'1.5');await page.locator('#snapEnabled').uncheck();
+    await page.locator('#animToggle').click();
+    assert.equal(await page.locator('.animation-key').count(),2);
+    await page.locator('.animation-key button').first().click();
+    assert.equal(await page.locator('.animation-key').count(),3);
+    await page.getByLabel('Смещение Y, ключ 2').fill('2');await page.getByLabel('Смещение Y, ключ 2').blur();
+    await page.getByLabel('Длительность, с').fill('4');await page.getByLabel('Длительность, с').blur();
+    const [download]=await Promise.all([page.waitForEvent('download'),page.locator('#save').click()]);
+    const fs=require('node:fs');const project=JSON.parse(fs.readFileSync(await download.path(),'utf8'));
+    const animation=project.objects[0].components[0];assert.equal(animation.duration,4);assert.equal(animation.keys[1].time,2);assert.equal(animation.keys[1].position[1],2);
+    await page.locator('.advanced-animation summary').click();
+    await page.locator('#animJson').fill('{invalid');
+    assert.match(await page.locator('#documentState').textContent(),/черновики/);
+    assert.equal(await page.getByLabel('Длительность, с').isDisabled(),true);
+    await page.locator('#add').click();await page.locator('#hierarchy button').first().click();
+    assert.equal(await page.locator('#animJson').inputValue(),'{invalid');
+    await page.locator('#save').click();assert.match(await page.locator('#status').textContent(),/черновики/);
+    await page.locator('#animApply').click();assert.match(await page.locator('#status').textContent(),/Ошибка/);
+    await page.locator('#animDiscardDraft').click();assert.equal(await page.getByLabel('Длительность, с').isDisabled(),false);
+    await page.locator('#play').click();await page.locator('#pause').click();
+    assert.equal(await page.locator('#modeLabel').textContent(),'ПАУЗА');assert.equal(await page.locator('#stepFrame').isEnabled(),true);
+    assert.equal(await page.locator('#runtimeInspection').isVisible(),true);
+    assert.match(await page.locator('#runtimeValues').textContent(),/Мировая позиция XYZ/);
+    await page.locator('#stepFrame').click();await page.locator('#pause').click();
+    assert.equal(await page.locator('#modeLabel').textContent(),'ИГРА');assert.equal(await page.locator('#stepFrame').isDisabled(),true);
+    await page.locator('#stop').click();assert.equal(await page.locator('#modeLabel').textContent(),'РЕДАКТОР');assert.equal(await page.locator('#runtimeInspection').isHidden(),true);
+    const [afterPlay]=await Promise.all([page.waitForEvent('download'),page.locator('#save').click()]);
+    assert.deepEqual(JSON.parse(fs.readFileSync(await afterPlay.path(),'utf8')).objects[0].components[0],animation);
+    await page.locator('#add').click();await page.locator('#scriptToggle').click();
+    await page.locator('#scriptSource').fill('function update(dt, self) { self.x = 1; }');
+    await page.locator('#hierarchy button').first().click();await page.locator('#hierarchy button').last().click();
+    assert.match(await page.locator('#scriptSource').inputValue(),/self.x = 1/);
+    await page.locator('#scriptApply').click();assert.equal(await page.locator('#draftSummary').isHidden(),true);
+    assert.deepEqual(errors,[]);
+  } finally {await browser.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});

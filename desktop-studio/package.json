@@ -4,7 +4,9 @@
   "private": true,
   "description": "Experimental desktop shell for the AstraForge scene editor",
   "main": "main.cjs",
+  "engines": { "node": ">=22.12.0" },
   "scripts": {
+    "postinstall": "install-electron",
     "start": "electron .",
     "dist:win": "electron-builder --win nsis portable --x64"
   },
@@ -16,10 +18,16 @@
     "appId": "org.astraforge.studio.dev",
     "productName": "AstraForge Studio Dev",
     "directories": { "output": "out" },
-    "files": ["main.cjs", "preload.cjs", "resource-policy.cjs", "scene-save.cjs", "package.json"],
+    "files": ["main.cjs", "preload.cjs", "resource-policy.cjs", "scene-save.cjs", "scene-files.cjs", "recovery-store.cjs", "build-settings.cjs", "build-runner.cjs", "package.json"],
     "extraResources": [
       { "from": "../visual-editor", "to": "studio-data/visual-editor", "filter": ["**/*"] },
-      { "from": "../engine/web", "to": "studio-data/engine/web", "filter": ["**/*"] }
+      { "from": "../engine/web", "to": "studio-data/engine/web", "filter": ["**/*"] },
+      { "from": "../engine/native", "to": "studio-data/engine/native", "filter": ["**/*"] },
+      { "from": "../engine/android", "to": "studio-data/engine/android", "filter": ["**/*"] },
+      { "from": "../engine/third_party/quickjs", "to": "studio-data/engine/third_party/quickjs", "filter": ["**/*"] },
+      { "from": "../tools", "to": "studio-data/tools", "filter": ["**/*", "!**/__pycache__/**"] },
+      { "from": "../pc-benchmark", "to": "studio-data/pc-benchmark", "filter": ["**/*"] },
+      { "from": "../android-test-app", "to": "studio-data/android-test-app", "filter": ["**/*"] }
     ],
     "win": { "target": ["nsis", "portable"] },
     "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true }

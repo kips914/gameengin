@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import {snapLocalPosition} from '../engine/web/editor/gridSnap.js';
+assert.equal(snapLocalPosition(1.24,.5),1);
+assert.equal(snapLocalPosition(1.26,.5),1.5);
+assert.equal(snapLocalPosition(-1.26,.5),-1.5);
+assert.equal(snapLocalPosition(0.30000000000000004,.1),.3);
+assert.equal(Object.is(snapLocalPosition(-.01,.5),-0),false);
+assert.throws(()=>snapLocalPosition(NaN,.5),/позицию/);
+for(const size of [0,-1,.001,101,NaN,Infinity])assert.throws(()=>snapLocalPosition(1,size),/Шаг сетки/);
+assert.throws(()=>snapLocalPosition(1000,600/7),/диапазона/);
