@@ -17,7 +17,8 @@ import { inspectRuntimeEntity, formatRuntimeInspection } from '../engine/web/edi
 import { snapLocalPosition } from '../engine/web/editor/gridSnap.js';
 import { setEditorFov, resetEditorCamera } from '../engine/web/editor/editorCamera.js';
 import { ViewportNavigation } from '../engine/web/editor/viewportNavigation.js';
-import { projectCameraPose, snapshotView, applyView } from '../engine/web/editor/gameCamera.js';
+import { projectCameraPose, snapshotView, applyView, cameraHasMovingAncestor } from '../engine/web/editor/gameCamera.js';
+import { updateProjectCamera } from '../engine/web/core/projectCameraPose.js';
 import { createAssetReport } from '../engine/web/editor/assetReport.js';
 import { setAnimationDuration, setAnimationLoop, setAnimationKeyValue, setAnimationKeyTime, insertAnimationKey, removeAnimationKey } from '../engine/web/editor/animationCommands.js';
 
@@ -25,7 +26,7 @@ const $ = id => document.getElementById(id);
 const shapes = ['Куб','Сфера','Цилиндр','Тор','Капсула','Конус'];
 let model = new SceneProject(), selected = null, engine = null;
 let buildToken = null, buildApkNativeCore = false, playing = false, opening = false;
-let editorViewBeforePlay=null,gameCameraActive=false;
+let editorViewBeforePlay=null,gameCameraActive=false,previewHasInertScripts=false;
 const playClock=new PlayClock(),viewportNavigation=new ViewportNavigation();
 // Desktop file capabilities refer only to paths explicitly selected by the user.
 let desktopFileToken=null, desktopProtectSource=false;
@@ -435,6 +436,14 @@ $('scriptApply').onclick=()=>{
     model.updateComponent(selected,'Script',{source:$('scriptSource').value});drafts.discard(selected,'Script');refresh();status('Скрипт применён');
   } catch(err) {status(`Ошибка скрипта: ${err.message}`);}
 };
+function refreshPlayWarning() {
+  const warnings=[];
+  if(playing && previewHasInertScripts)warnings.push('Предпросмотр без скриптов: игровой код не выполняется');
+  if(playing && engine?.projectCamera?.invalid)warnings.push('Игровая камера: некорректное преобразование; сохранён последний корректный вид');
+  const text=warnings.join(' · '),element=$('playWarning');
+  if(element.textContent!==text)element.textContent=text;
+  element.hidden=!text;
+}
 $('play').onclick=()=>{
   if(!engine || playing || !requireNoDrafts())return;
   try {
@@ -442,8 +451,9 @@ $('play').onclick=()=>{
     if(scripted && !confirm('Скрипты в Web-предпросмотре НЕ выполняются. Запустить физику и анимацию без скриптов?')) {status('Запуск отменён: скрипты не выполняются в Web');return;}
     const pose=projectCameraPose(model.data),before=snapshotView(engine.camera);
     viewportNavigation.clear();applyProjectToEngine(engine,model.data,{simulate:true,allowInertScripts:scripted});
-    editorViewBeforePlay=before;gameCameraActive=!!pose;if(pose)applyView(engine.camera,pose);
-    engine.renderer.hasHistory=false;playClock.start();playing=true;$('playWarning').hidden=!scripted;refresh(false);
+    editorViewBeforePlay=before;gameCameraActive=!!pose;previewHasInertScripts=scripted;
+    if(pose) {applyView(engine.camera,pose);updateProjectCamera(engine.camera,engine.projectCamera);}
+    engine.renderer.hasHistory=false;playClock.start();playing=true;refreshPlayWarning();refresh(false);
     status(scripted?'Предпросмотр запущен без исполнения скриптов':pose?'Игра: используется игровая камера':'Игра: камера сцены не добавлена, используется вид редактора');
   } catch(err) {status(`Не удалось запустить игру: ${err.message}`);}
 };
@@ -459,10 +469,15 @@ $('stepFrame').onclick=()=>{
   catch(err) {status(`Ошибка шага: ${err.message}`);}
 };
 $('stop').onclick=()=>{
-  playClock.stop();playing=false;gameCameraActive=false;$('playWarning').hidden=true;
-  try {refresh();if(engine && editorViewBeforePlay){applyView(engine.camera,editorViewBeforePlay);engine.renderer.hasHistory=false;}status('Остановлено: сцена и вид редактора восстановлены');}
+  playClock.stop();playing=false;gameCameraActive=false;previewHasInertScripts=false;$('playWarning').hidden=true;
+  // Detach first: even a failed scene refresh must not keep driving the view.
+  if(engine)engine.projectCamera=null;
+  try {refresh();status('Остановлено: сцена и вид редактора восстановлены');}
   catch(err) {status(`Ошибка восстановления предпросмотра: ${err.message}`);}
-  finally {editorViewBeforePlay=null;}
+  finally {
+    if(engine && editorViewBeforePlay){applyView(engine.camera,editorViewBeforePlay);engine.renderer.hasHistory=false;}
+    editorViewBeforePlay=null;
+  }
 };
 $('cameraFov').onchange=event=>{
   if(!engine)return;
@@ -668,7 +683,7 @@ try {
     // PhysicsWorld keeps the last impact batch when dt=0; don't replay its
     // audio on every paused render frame.
     if(playClock.state==='paused' && simulationDt===0 && engine.physics?.impactEvents)engine.physics.impactEvents.length=0;
-    engine.step(simulationDt);stat+=dt;
+    engine.step(simulationDt);if(playing)refreshPlayWarning();stat+=dt;
     if(stat>0.5){
       stat=0;refreshRuntimeInspection();const t=engine.camera.target;
       $('cameraTarget').textContent=`Центр XYZ: ${[t.x,t.y,t.z].map(v=>v.toFixed(2)).join(', ')}`;
@@ -741,6 +756,9 @@ async function diagnoseTarget(target) {
 $('doctorExe').onclick=()=>void diagnoseTarget('exe');$('doctorApk').onclick=()=>void diagnoseTarget('apk');
 async function buildTarget(target) {
   if(!requireNoDrafts())return;
+  if(cameraHasMovingAncestor(model.data) && !confirm('В Web игровая камера следует за анимированным родителем. В EXE/APK камера пока неподвижна и использует исходный вид. Продолжить сборку?')) {
+    status('Сборка отменена: экспортируемая камера пока неподвижна');return;
+  }
   if(globalThis.astraStudio?.desktop) {
     $('buildExe').disabled=$('buildApk').disabled=true;
     try {

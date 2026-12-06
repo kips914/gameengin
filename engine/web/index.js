@@ -9,6 +9,7 @@ export { parseGltf } from './models/gltfLoader.js';
  *  - Adaptive Phone (Touch) & PC (WASD + Mouse Orbit + Hotkeys) Platform Optimization
  */
 import { Vec3, Quat, Mat4, Ray } from './core/math3d.js';
+import { updateProjectCamera } from './core/projectCameraPose.js';
 import { RigidBody, SpringJoint, PhysicsWorld, NEUTRAL_WATER_MASS_KG } from './physics/physicsWorld.js';
 import {
   CustomTechRegistry,
@@ -116,6 +117,7 @@ export class AstraForgeEngine {
 
     this.entities = [];
     this.nextId = 1;
+    this.projectCamera = null;
     this.physics = new PhysicsWorld();
     this.worldMap = new WorldMapManager();
     this.trafficManager = new BackgroundTrafficManager();
@@ -641,6 +643,8 @@ export class AstraForgeEngine {
       }
     }
     if (this.projectAnimation) this.projectAnimation.update(dt);
+    // Evaluate after simulation, before computing the view and rendering this frame.
+    if (this.projectCamera) updateProjectCamera(this.camera, this.projectCamera);
     this.trafficManager.update(dt, this.elapsedSec);
     this.effectsLibrary.update(dt, this);
 

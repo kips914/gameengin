@@ -113,6 +113,8 @@ export function applyProjectToEngine(engine, data, {simulate=false,allowInertScr
     engine.hero.visible=false;
     for(const sat of engine.satellites)sat.visible=false;
     engine.projectAnimation=animation;
+    const cameraObject=simulate && project.objects.find(o=>o.components.some(c=>c.type==='Camera'));
+    engine.projectCamera=cameraObject ? {entity:projectEntities.find(e=>e.projectId===cameraObject.id),fov:cameraObject.components.find(c=>c.type==='Camera').fov,invalid:false} : null;
     engine.renderer.hasHistory=false;
   } catch(error) {
     for(const update of updates.reverse())update.rollback();

@@ -37,6 +37,26 @@ const fs=require('node:fs');
   await page.waitForFunction(()=>document.querySelector('#status').textContent==='Проект загружен');
   assert.equal(await page.locator('#addCamera').isDisabled(),true);
   await page.locator('#hierarchy button').last().click();assert.equal(await page.locator('#gameCameraFov').inputValue(),'65');
+  // Camera follows an animated ancestor in the Web preview; native remains static.
+  const parent=scene.objects[0],cam=scene.objects.find(o=>o.components.some(c=>c.type==='Camera'));
+  parent.components=[{type:'TransformAnimation',duration:2,loop:false,keys:[
+    {time:0,position:[2,0,0],rotation:[0,0,0],scale:[1,1,1]},
+    {time:2,position:[122,0,0],rotation:[0,0,0],scale:[1,1,1]}]}];cam.parentId=parent.id;
+  await page.locator('#file').setInputFiles({name:'animated-camera.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(scene))});
+  await page.waitForFunction(()=>document.querySelector('#status').textContent==='Проект загружен');
+  let warning='';page.once('dialog',dialog=>{warning=dialog.message();return dialog.dismiss();});
+  await page.locator('#buildExe').click();assert.match(warning,/камера пока неподвижна/);assert.equal(builds.length,2);
+  page.once('dialog',dialog=>dialog.accept());
+  await Promise.all([page.waitForEvent('download'),page.locator('#buildExe').click()]);assert.equal(builds.length,3);
+  await page.locator('#play').click();await page.locator('#pause').click();
+  await page.waitForTimeout(1200);
+  const readTarget=()=>page.locator('#cameraTarget').textContent();
+  const beforeStep=Number((await readTarget()).match(/XYZ: ([^,]+)/)[1]);
+  await page.locator('#stepFrame').click();
+  await page.waitForFunction(x=>Number(document.querySelector('#cameraTarget').textContent.match(/XYZ: ([^,]+)/)?.[1])>x+0.8,beforeStep,{timeout:10000});
+  await page.locator('#stop').click();await page.waitForFunction(value=>document.querySelector('#cameraTarget').textContent===value,editorView,{timeout:15000});
+  const [savedAfter]=await Promise.all([page.waitForEvent('download'),page.locator('#save').click()]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(await savedAfter.path(),'utf8')),scene,'play/stop must not change the authored hierarchy or animation');
   assert.deepEqual(errors,[]);await page.close();
   const desktop=await browser.newPage({viewport:{width:1280,height:800}}),desktopErrors=[];
   desktop.on('pageerror',error=>desktopErrors.push(error.message));
@@ -53,6 +73,15 @@ const fs=require('node:fs');
   }
   const desktopBuilds=await desktop.evaluate(()=>window.builds);
   assert.equal(desktopBuilds.length,2);for(const build of desktopBuilds)assert.ok(build.scene.objects.some(o=>o.components.some(c=>c.type==='Camera')));
+  await desktop.locator('#add').click();await desktop.locator('#animToggle').click();
+  await desktop.locator('#hierarchy button').first().click();
+  const parentValue=await desktop.locator('#parent option').nth(1).getAttribute('value');
+  await desktop.locator('#parent').selectOption(parentValue);
+  let desktopWarning='';desktop.once('dialog',dialog=>{desktopWarning=dialog.message();return dialog.dismiss();});
+  await desktop.locator('#buildApk').click();assert.match(desktopWarning,/камера пока неподвижна/);
+  assert.equal(await desktop.evaluate(()=>window.builds.length),2);
+  desktop.once('dialog',dialog=>dialog.accept());await desktop.locator('#buildApk').click();
+  assert.equal(await desktop.evaluate(()=>window.builds.length),3);
   assert.deepEqual(desktopErrors,[]);await desktop.close();
   console.log('Game camera play/stop, roundtrip and browser/desktop build dispatch OK');
  } finally {await browser.close();}
