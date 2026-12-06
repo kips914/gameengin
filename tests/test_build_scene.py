@@ -65,6 +65,13 @@ class BuildSceneTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'--native-core'):
             b.build(fixture(),'exe','/tmp/no-script-core.exe',native_core=True,native_script=True)
 
+    def test_script_bridge_example_scene(self):
+        scene=json.loads((Path(__file__).resolve().parent.parent/'examples/script_bridge_scene.json').read_text(encoding='utf8'))
+        b.validate(scene)
+        self.assertIn('ASTRA_PROJECT_SCRIPT_COUNT=2',b.cpp_header(scene))
+        self.assertIn('setProjectScriptScene',b.java_bootstrap(scene,True,native_script=True))
+        self.assertTrue(b.script_bytes(scene).startswith(b'ASF1'))
+
     def test_scene_scripts(self):
         import copy
         p=json.loads((Path(__file__).resolve().parent.parent/'examples/native_script_scene.json').read_text())

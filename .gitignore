@@ -3,4 +3,5 @@ __pycache__/
 *.idsig
 .DS_Store
 desktop-studio/node_modules/
+tools/script-bridge/node_modules/
 desktop-studio/out/

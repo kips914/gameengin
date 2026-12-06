@@ -25,7 +25,7 @@
       { "from": "../engine/native", "to": "studio-data/engine/native", "filter": ["**/*"] },
       { "from": "../engine/android", "to": "studio-data/engine/android", "filter": ["**/*"] },
       { "from": "../engine/third_party/quickjs", "to": "studio-data/engine/third_party/quickjs", "filter": ["**/*"] },
-      { "from": "../tools", "to": "studio-data/tools", "filter": ["**/*", "!**/__pycache__/**"] },
+      { "from": "../tools", "to": "studio-data/tools", "filter": ["**/*", "!**/__pycache__/**", "!**/node_modules/**"] },
       { "from": "../pc-benchmark", "to": "studio-data/pc-benchmark", "filter": ["**/*"] },
       { "from": "../android-test-app", "to": "studio-data/android-test-app", "filter": ["**/*"] }
     ],

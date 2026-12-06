@@ -19,6 +19,10 @@ struct Transform {
 };
 enum class Status { Ok, InvalidInput, NotReady, ScriptError, Interrupted };
 struct Limits {std::size_t memoryBytes=8*1024*1024;int interruptChecks=100;};
+// Per-call metadata. A standalone host may omit it; scene hosts supply the
+// current parent-first node index and scene time after advancing this frame.
+struct FrameInfo {int nodeIndex=-1;double elapsedSeconds=0;bool hasElapsed=false;};
+constexpr int ScriptApiVersion=1;
 // Optional synchronous, read-only host query. The host owns the data and must
 // keep it immutable for the duration of tick. -1 invalid, 0 miss, 1 hit;
 // hits use indices 0..127 and node indices -1 (unmapped) or 0..255.
@@ -218,6 +222,15 @@ class Script {
         if(JS_IsException(fn))return false;
         return JS_SetPropertyStr(context,self,name,fn)>=0;
     }
+    bool setFrameInfo(JSValue self,const FrameInfo* frame) {
+        JSValue api=JS_NewObject(context);if(JS_IsException(api))return false;
+        if(JS_DefinePropertyValueStr(context,api,"version",JS_NewInt32(context,ScriptApiVersion),JS_PROP_ENUMERABLE)<0 ||
+           JS_DefinePropertyValueStr(context,api,"nodeIndex",JS_NewInt32(context,frame ? frame->nodeIndex : -1),JS_PROP_ENUMERABLE)<0 ||
+           JS_DefinePropertyValueStr(context,api,"elapsedSeconds",frame && frame->hasElapsed ? JS_NewFloat64(context,frame->elapsedSeconds) : JS_NULL,JS_PROP_ENUMERABLE)<0 ||
+           JS_PreventExtensions(context,api)<0) {JS_FreeValue(context,api);return false;}
+        // This property and its fields are read-only snapshots, not live handles.
+        return JS_DefinePropertyValueStr(context,self,"astra",api,JS_PROP_ENUMERABLE)>=0;
+    }
     // 0=success, 1=JS exception, 2=invalid value. Never coerce user values.
     int readVector(JSValue self,const char* name,double* out,bool (*valid)(double)) {
         JSValue vector=JS_GetPropertyStr(context,self,name);
@@ -262,9 +275,10 @@ public:
     }
     // parentWorld is an optional immutable column-major affine snapshot for
     // this update. Null means identity; the host owns it until tick returns.
-    Status tick(double dt,Transform& transform,const Raycaster* raycaster=nullptr,const float* parentWorld=nullptr) {
+    Status tick(double dt,Transform& transform,const Raycaster* raycaster=nullptr,const float* parentWorld=nullptr,const FrameInfo* frame=nullptr) {
         if(!ready)return Status::NotReady;
-        if(!std::isfinite(dt)||dt<0||dt>.25||!validPosition(transform.x)||!validPosition(transform.y)||!validPosition(transform.z)||
+        if((frame && (frame->nodeIndex < -1 || frame->nodeIndex > 255 || (frame->hasElapsed && (!std::isfinite(frame->elapsedSeconds) || frame->elapsedSeconds<0)))) ||
+           !std::isfinite(dt)||dt<0||dt>.25||!validPosition(transform.x)||!validPosition(transform.y)||!validPosition(transform.z)||
            !validRotation(transform.rx)||!validRotation(transform.ry)||!validRotation(transform.rz)||
            !validScale(transform.sx)||!validScale(transform.sy)||!validScale(transform.sz) ||
            (raycaster && (raycaster->bodyCount<0 || raycaster->bodyCount>128 || (raycaster->bodyCount && !raycaster->body))))return Status::InvalidInput;
@@ -277,6 +291,7 @@ public:
            JS_SetPropertyStr(context,self,"z",JS_NewFloat64(context,transform.z))<0 ||
            !setVector(self,"rotation",transform.rx,transform.ry,transform.rz) ||
            !setVector(self,"scale",transform.sx,transform.sy,transform.sz) ||
+           !setFrameInfo(self,frame) ||
            JS_SetPropertyStr(context,self,"bodyCount",JS_NewInt32(context,activeRaycaster->bodyCount))<0 ||
            !setFunction(self,"raycast",raycast,7) || !setFunction(self,"body",body,1) || !setFunction(self,"bodyForNode",bodyForNode,1) ||
            !setFunction(self,"worldToParent",worldToParent,3) || !setFunction(self,"parentToWorld",parentToWorld,3)){JS_FreeValue(context,self);return failed();}

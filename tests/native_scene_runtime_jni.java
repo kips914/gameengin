@@ -19,7 +19,7 @@ class NativeSceneRuntimeJniTest {
         check(scene.addScript(0,new byte[]{(byte)0xc0,(byte)0xaf})==NativeSceneRuntime.SCRIPT_INVALID_INPUT);
         check(scene.addScript(0,new byte[]{'x',0,'y'})==NativeSceneRuntime.SCRIPT_INVALID_INPUT);
         check(scene.addScript(0,js("function update("))==NativeSceneRuntime.SCRIPT_ERROR);
-        check(scene.addScript(0,js("function update(dt,self){self.x+=2*dt;}"))==NativeSceneRuntime.SCRIPT_OK);
+        check(scene.addScript(0,js("function update(dt,self){if(self.astra.version!==1||self.astra.nodeIndex!==0||Math.abs(self.astra.elapsedSeconds-dt-self.x/2+.5)>1e-9)throw 1;self.x+=2*dt;}"))==NativeSceneRuntime.SCRIPT_OK);
         check(scene.addScript(1,js("function update(dt,self){self.x=10;throw new Error('bad');}"))==NativeSceneRuntime.SCRIPT_OK);
         double[] times={0,1};float[] keys={0,0,0,0,0,0,1,1,1,2,0,0,0,0,0,1,1,1};
         n[0]=0;check(scene.addAnimatedNode(-1,n,1,false,times,keys)==2);

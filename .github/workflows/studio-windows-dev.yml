@@ -24,6 +24,8 @@ jobs:
           node-version: '22'
       - name: Install dependencies and Electron
         run: npm ci --no-audit --no-fund
+      - name: Install optional script compilers for tests
+        run: npm ci --prefix ../tools/script-bridge --ignore-scripts --no-audit --no-fund
       - name: Verify desktop host logic
         shell: pwsh
         run: |
@@ -38,6 +40,8 @@ jobs:
           node ../tests/viewport-navigation.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node ../tests/script-index.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node ../tests/script-bridge.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:PYTHONPATH = '../tests'
           python -m unittest test_build_scene.BuildSceneTests.test_v7_camera_codegen_and_validation -v

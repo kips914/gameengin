@@ -1,0 +1,11 @@
+{
+  "name": "astraforge-script-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Optional trusted TypeScript and CoffeeScript authoring tools for AstraForge scripts",
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "coffeescript": "2.7.0",
+    "typescript": "5.9.3"
+  }
+}

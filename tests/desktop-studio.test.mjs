@@ -14,6 +14,7 @@ assert.equal(manifest.scripts.postinstall,'install-electron');
 assert.equal(lock.packages[''].devDependencies.electron,manifest.devDependencies.electron);
 for(const file of ['recovery-store.cjs','build-runner.cjs','build-settings.cjs','scene-files.cjs'])assert.ok(manifest.build.files.includes(file));
 for(const resource of ['studio-data/engine/web','studio-data/engine/native','studio-data/engine/android','studio-data/engine/third_party/quickjs','studio-data/tools','studio-data/pc-benchmark','studio-data/android-test-app'])assert.ok(manifest.build.extraResources.some(item=>item.to===resource),resource);
+assert.ok(manifest.build.extraResources.find(item=>item.to==='studio-data/tools').filter.includes('!**/node_modules/**'),'optional compiler packages must not be copied into the Studio bundle');
 assert.equal(resourcePath('astraforge://studio/'),'visual-editor/index.html');
 assert.equal(resourcePath('astraforge://studio/visual-editor/editor.js'),'visual-editor/editor.js');
 assert.equal(resourcePath('astraforge://studio/engine/web/index.js'),'engine/web/index.js');

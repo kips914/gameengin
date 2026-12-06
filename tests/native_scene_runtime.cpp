@@ -14,7 +14,7 @@ int main(){
  auto root=node(-1,1),child=node(0,2),bad=node(2);
  assert(scene.addNode(bad,i)==Status::InvalidInput);
  assert(scene.addNode(root,i)==Status::Ok&&i==0);assert(scene.addNode(child,i)==Status::Ok&&i==1);
- assert(add(scene,0,"function update(dt,self){self.x+=2*dt;}",detail)==Status::Ok);
+ assert(add(scene,0,"function update(dt,self){if(self.astra.version!==1||self.astra.nodeIndex!==0||Math.abs(self.astra.elapsedSeconds-dt-self.x/2+.5)>1e-9)throw 1;self.x+=2*dt;}",detail)==Status::Ok);
  assert(add(scene,0,"function update(){}",detail)==Status::InvalidInput);
  assert(add(scene,1,"function update(dt,self){self.x=999;throw Error('bad');}",detail)==Status::Ok);
  assert(scene.start()==Status::Ok);float m[16];assert(scene.matrix(1,m)&&m[12]==3);

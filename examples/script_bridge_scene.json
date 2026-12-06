@@ -1,0 +1,73 @@
+{
+  "format": "AstraForgeScene",
+  "version": 6,
+  "name": "Script bridge example · trusted code",
+  "environment": {
+    "map": 0,
+    "sunAzimuth": 42,
+    "sunElevation": 52
+  },
+  "objects": [
+    {
+      "id": "typescript",
+      "name": "TypeScript",
+      "shape": 0,
+      "material": 0,
+      "position": [
+        -2,
+        1,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": true,
+      "parentId": null,
+      "assetId": null,
+      "components": [
+        {
+          "type": "Script",
+          "source": "\"use strict\";\n// Trusted Script component. Runs only in the native runtime, not Web Play.\nfunction update(dt, self) {\n    if (self.astra.version !== 1 || self.astra.elapsedSeconds === null)\n        return;\n    self.y = 1 + Math.sin(self.astra.elapsedSeconds) * 0.5;\n    self.rotation.y += 30 * dt;\n}\n"
+        }
+      ]
+    },
+    {
+      "id": "coffee",
+      "name": "CoffeeScript",
+      "shape": 0,
+      "material": 0,
+      "position": [
+        2,
+        1,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": true,
+      "parentId": null,
+      "assetId": null,
+      "components": [
+        {
+          "type": "Script",
+          "source": "// Trusted Script component. Runs only in the native runtime, not Web Play.\nvar update;\n\nupdate = function(dt, self) {\n  if (!(self.astra.version === 1 && self.astra.elapsedSeconds !== null)) {\n    return;\n  }\n  self.y = 1 + Math.sin(self.astra.elapsedSeconds) * 0.5;\n  self.rotation.y += 30 * dt;\n};\n"
+        }
+      ]
+    }
+  ],
+  "assets": []
+}

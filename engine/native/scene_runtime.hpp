@@ -113,7 +113,8 @@ public:
             AstraAnimationNode& n=nodes[e.node];
             astra_script::Transform next{n.position[0],n.position[1],n.position[2],
                 n.rotation[0],n.rotation[1],n.rotation[2],n.scale[0],n.scale[1],n.scale[2]};
-            e.status=e.vm.tick(dt,next,raycaster,n.parent<0?nullptr:parentFrames[i]);
+            const astra_script::FrameInfo frame{e.node,nextTime,true};
+            e.status=e.vm.tick(dt,next,raycaster,n.parent<0?nullptr:parentFrames[i],&frame);
             if(e.status!=astra_script::Status::Ok){e.enabled=false;continue;}
             float savedPosition[3],savedRotation[3],savedScale[3];
             std::memcpy(savedPosition,n.position,sizeof(savedPosition));std::memcpy(savedRotation,n.rotation,sizeof(savedRotation));std::memcpy(savedScale,n.scale,sizeof(savedScale));

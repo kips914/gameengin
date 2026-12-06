@@ -6,6 +6,7 @@
 #include <cstring>
 #include <cmath>
 #include <memory>
+#include <limits>
 #include <random>
 using namespace astra_script;
 static Status load(Script& s,const char* source,Limits lim={}){return s.load(source,std::strlen(source),lim);}
@@ -39,6 +40,14 @@ int main(){
  std::unique_ptr<char[]> exact(new char[rawLength]);std::memcpy(exact.get(),raw,rawLength);
  assert(s.load(exact.get(),rawLength)==Status::Ok);
  Script unready;assert(unready.tick(.1,t)==Status::NotReady);
+ assert(load(s,"function update(dt,self){if(self.astra.version!==1||self.astra.nodeIndex!==-1||self.astra.elapsedSeconds!==null||!Object.isFrozen(self.astra))throw 1;}")==Status::Ok);
+ assert(s.tick(0,t)==Status::Ok);
+ FrameInfo info{17,.5,true};assert(load(s,"function update(dt,self){if(self.astra.version!==1||self.astra.nodeIndex!==17||self.astra.elapsedSeconds!==.5)throw 1;}")==Status::Ok);
+ assert(s.tick(.1,t,nullptr,nullptr,&info)==Status::Ok);
+ info.nodeIndex=256;assert(s.tick(.1,t,nullptr,nullptr,&info)==Status::InvalidInput);info.nodeIndex=17;
+ info.elapsedSeconds=std::numeric_limits<double>::infinity();assert(s.tick(.1,t,nullptr,nullptr,&info)==Status::InvalidInput);
+ assert(load(s,"'use strict';function update(dt,self){self.x=99;self.astra.nodeIndex=1;}")==Status::Ok);
+ assert(s.tick(.1,t)==Status::ScriptError && t.x==1);
  assert(load(s,"let calls=0; function update(dt,self){ calls++; self.x += dt*2; self.y += calls; }")==Status::Ok);
  assert(s.tick(.25,t)==Status::Ok&&std::abs(t.x-1.5)<1e-9&&t.y==3);
  assert(s.tick(.25,t)==Status::Ok&&t.x==2&&t.y==5);
