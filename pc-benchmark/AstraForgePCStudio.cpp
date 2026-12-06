@@ -848,9 +848,18 @@ struct BenchmarkApp {
     }
     void shoot(int mx, int my, bool bomb) {
         Vec3 eye = cameraTarget + Vec3(std::cos(camPitch)*std::sin(camYaw)*camDist, std::sin(camPitch)*camDist, std::cos(camPitch)*std::cos(camYaw)*camDist);
-        Vec3 forward = norm3(cameraTarget-eye), right = norm3(cross3(forward, Vec3(0,1,0))), up = cross3(right,forward);
-        float x = (2.0f*mx/std::max(1,winW)-1.0f) * ((float)winW/std::max(1,winH)) * 0.4877f;
-        float y = (1.0f-2.0f*my/std::max(1,winH))*0.4877f;
+        Vec3 aimTarget=cameraTarget;
+        float tangent=0.4877f;
+#ifdef ASTRA_PROJECT_BUILD
+        if (ASTRA_PROJECT_HAS_CAMERA) {
+            eye=Vec3(ASTRA_PROJECT_CAMERA[0],ASTRA_PROJECT_CAMERA[1],ASTRA_PROJECT_CAMERA[2]);
+            aimTarget=Vec3(ASTRA_PROJECT_CAMERA[3],ASTRA_PROJECT_CAMERA[4],ASTRA_PROJECT_CAMERA[5]);
+            tangent=std::tan(ASTRA_PROJECT_CAMERA[6] * PI_F / 360.0f);
+        }
+#endif
+        Vec3 forward = norm3(aimTarget-eye), right = norm3(cross3(forward, Vec3(0,1,0))), up = cross3(right,forward);
+        float x = (2.0f*mx/std::max(1,winW)-1.0f) * ((float)winW/std::max(1,winH)) * tangent;
+        float y = (1.0f-2.0f*my/std::max(1,winH))*tangent;
         Vec3 dir = norm3(forward + right*x + up*y);
         if (bomb) { triggerExplosion(eye + dir * std::min(camDist, 10.0f)); audio.play(audio.wavExplosion); return; }
         if (activeBodyCount < 499) ++activeBodyCount;
@@ -1151,13 +1160,24 @@ struct BenchmarkApp {
             target.y + std::sin(camPitch) * camDist,
             target.z + std::cos(camPitch) * std::cos(camYaw) * camDist
         );
+        float cameraFov=52.0f;
+#ifdef ASTRA_PROJECT_BUILD
+        if (ASTRA_PROJECT_HAS_CAMERA) {
+            camPos=Vec3(ASTRA_PROJECT_CAMERA[0],ASTRA_PROJECT_CAMERA[1],ASTRA_PROJECT_CAMERA[2]);
+            target=Vec3(ASTRA_PROJECT_CAMERA[3],ASTRA_PROJECT_CAMERA[4],ASTRA_PROJECT_CAMERA[5]);
+            cameraFov=ASTRA_PROJECT_CAMERA[6];
+        }
+#endif
         Mat4 view = Mat4::lookAt(camPos, target, Vec3(0, 1, 0));
-        Mat4 proj = Mat4::perspective(52.0f * PI_F / 180.0f, aspect, 0.15f, 160.0f);
+        Mat4 proj = Mat4::perspective(cameraFov * PI_F / 180.0f, aspect, 0.15f, 160.0f);
         Mat4 vp = Mat4::mul(proj, view);
         Mat4 invVP = Mat4::invert(vp);
 
         float motionU = (camYaw - prevYaw) * 0.32f;
         float motionV = -(camPitch - prevPitch) * 0.32f;
+#ifdef ASTRA_PROJECT_BUILD
+        if (ASTRA_PROJECT_HAS_CAMERA) motionU=motionV=0.0f;
+#endif
         prevYaw = camYaw;
         prevPitch = camPitch;
 
@@ -1486,7 +1506,7 @@ struct BenchmarkApp {
         }
 
         // 5. Volumetric 3D AstraVFX™ Explosions Pass (Smoke Alpha + Fire/Shockwave Additive)
-        renderVfxPass(vp, camPos, jx, jy);
+        renderVfxPass(vp, camPos, target, jx, jy);
 
         // 6. Post-Process Pass: Astra DLSS 2.0 / 1.5 + HDR Bloom + Solar Aperture Glow + 3x3 Matrix ACES
         glfn::BindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -1563,10 +1583,10 @@ struct BenchmarkApp {
         SwapBuffers(hdc);
     }
 
-    void renderVfxPass(const Mat4& vp, const Vec3& camPos, float jx, float jy) {
+    void renderVfxPass(const Mat4& vp, const Vec3& camPos, const Vec3& viewTarget, float jx, float jy) {
         vfxSmokeVerts.clear();
         vfxAddVerts.clear();
-        Vec3 fwd = norm3(cameraTarget - camPos);
+        Vec3 fwd = norm3(viewTarget - camPos);
         Vec3 right = norm3(cross3(fwd, Vec3(0, 1, 0)));
         Vec3 up = cross3(right, fwd);
 

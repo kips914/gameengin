@@ -39,6 +39,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node ../tests/script-index.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PYTHONPATH = '../tests'
+          python -m unittest test_build_scene.BuildSceneTests.test_v7_camera_codegen_and_validation -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build unsigned portable Windows x64 executable
         run: npx electron-builder --win portable --x64
       - name: Record checksum

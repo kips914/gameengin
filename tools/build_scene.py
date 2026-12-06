@@ -165,7 +165,7 @@ def validate(data, check_meshes=True):
         total_chars+=len(source)
         if total_chars>512*1024 or not source: raise ValueError('OBJ asset size exceeds limit')
         asset_ids.add(ident)
-    ids = set();script_count=0;script_bytes=0
+    ids = set();script_count=0;script_bytes=0;camera_count=0
     for obj in objects:
         if not isinstance(obj, dict): raise ValueError('Invalid object')
         asset_id=obj.get('assetId')
@@ -176,9 +176,11 @@ def validate(data, check_meshes=True):
             raise ValueError('Native build does not yet support these components')
         if components:
             clip = components[0]
-            if isinstance(clip,dict) and clip.get('type') == 'Camera':
-                raise ValueError('Scene camera is experimental and not supported by native EXE/APK export yet; remove it from a copy before export')
-            if isinstance(clip,dict) and clip.get('type') == 'RigidBody':
+            if isinstance(clip,dict) and clip.get('type') == 'Camera' and data['version']>=7:
+                camera_count+=1
+                if camera_count>1 or asset_id is not None: raise ValueError('Scene supports one camera without a model')
+                number(clip.get('fov'),25,100)
+            elif isinstance(clip,dict) and clip.get('type') == 'RigidBody':
                 if clip.get('mode') not in ('dynamic','static') or not all(k in clip for k in ('mass','restitution','friction')):
                     raise ValueError('Native build does not yet support this component or invalid RigidBody')
                 number(clip['mass'],0.05,10000);number(clip['restitution'],0,1);number(clip['friction'],0,1)
@@ -223,7 +225,8 @@ def validate(data, check_meshes=True):
     static=len(bodies)-dynamic
     if dynamic>128 or static>127: raise ValueError('Native physics supports at most 128 dynamic spheres and 127 static colliders')
     # Validate parent links and bounds as part of validation; never silently drop hierarchy.
-    flatten_scene(data)
+    flattened=flatten_scene(data)
+    camera_pose(data, flattened)
     validate_animation_bounds(data)
     if assets and check_meshes: prepare_project_meshes(data)
     return data
@@ -312,6 +315,26 @@ def flatten_scene(data):
     return [resolve(o) for o in objects]
 
 
+def camera_pose(data, flattened=None):
+    """Match the Web preview's initial, roll-free camera; world-space target is distant
+    enough to keep its direction stable in native float32 view calculations."""
+    flattened=flatten_scene(data) if flattened is None else flattened
+    for o,(m,_) in zip(data['objects'],flattened):
+        camera=component(o,'Camera')
+        if not camera: continue
+        x,y,z=m[12:15]; dx,dy,dz=m[8:11]
+        length=math.hypot(dx,dy,dz)
+        if length<1e-12 or not math.isfinite(length): raise ValueError('Invalid scene camera direction')
+        if max(abs(x),abs(y),abs(z))>100000: raise ValueError('Scene camera world position exceeds native limit of 100000')
+        yaw=math.atan2(dx,dz)
+        pitch=max(-1.569,min(1.569,math.atan2(dy,math.hypot(dx,dz))))
+        cp=math.cos(pitch)
+        direction=(cp*math.sin(yaw),math.sin(pitch),cp*math.cos(yaw))
+        # Target distance does not change the view. It avoids cancellation at large positions.
+        return (x,y,z,*(v-1024*d for v,d in zip((x,y,z),direction)),camera['fov'])
+    return None
+
+
 def ordered_objects(data):
     by_id={o['id']:o for o in data['objects']}; result=[]; seen=set()
     def add(o):
@@ -392,6 +415,7 @@ def cpp_header(data, meshes=None):
     indices={o['id']:i for i,o in enumerate(objects)}
     has_anim=any(component(o,'TransformAnimation') for o in objects)
     scripts=[(i,component(o,'Script')['source'].encode('utf-8')) for i,o in enumerate(objects) if component(o,'Script')]
+    camera=camera_pose(data)
     lines=['#pragma once', '#include "engine/native/project_animation.hpp"']
     if scripts: lines.append('#include "engine/native/project_script_scene.hpp"')
     lines += [
@@ -399,12 +423,14 @@ def cpp_header(data, meshes=None):
            f"static constexpr int ASTRA_PROJECT_MAP={env['map']};",
            f"static constexpr float ASTRA_PROJECT_AZ={fl(env['sunAzimuth'])}, ASTRA_PROJECT_EL={fl(env['sunElevation'])};",
            f"static constexpr int ASTRA_PROJECT_COUNT={len(objects)};",
+           f"static constexpr bool ASTRA_PROJECT_HAS_CAMERA={'true' if camera else 'false'};",
+           'static constexpr float ASTRA_PROJECT_CAMERA[7] = '+array_float(camera or (0,0,0,0,0,-1,48))+';',
            f"static constexpr bool ASTRA_PROJECT_ANIM={'true' if has_anim else 'false'};",
            f"static constexpr int ASTRA_PROJECT_SCRIPT_COUNT={len(scripts)};",
            'static const AstraProjectObject ASTRA_PROJECT_OBJECTS[] = {']
     for o in objects:
         matrix,visible=matrices[o['id']]
-        lines.append('{%d,%d,%d,%s,%s},' % (o['shape'],o['material'],asset_indices.get(o.get('assetId'),-1),array_float(matrix),'true' if visible else 'false'))
+        lines.append('{%d,%d,%d,%s,%s},' % (o['shape'],o['material'],asset_indices.get(o.get('assetId'),-1),array_float(matrix),'true' if visible and not component(o,'Camera') else 'false'))
     if not objects: lines.append('{0,0,-1,{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1},false},')
     lines.append('};')
     lines.append('struct AstraProjectPreset { float albedo[3], metallic, roughness, transmission, ior, clearcoat, emissive[3]; int pattern; };')
@@ -515,6 +541,8 @@ def java_bootstrap(data, native_core=False, meshes=None, native_script=False):
            f"    e.loadMap({e['map']}); e.setTrafficLoadLevel(0);",
            f"    e.scene.sunAzimuthDeg={fl(e['sunAzimuth'])}; e.scene.sunElevationDeg={fl(e['sunElevation'])}; e.scene.updateSunVector();",
            '    e.heroEntity.visible=false; for (Entity s : e.satellites) s.visible=false;']
+    camera=camera_pose(data)
+    if camera: lines.append('    e.camera.setProjectView('+','.join(map(matrix_float,camera))+');')
     if asset_indices:
         lines.append(f'    com.astraforge.engine.graphics.Mesh[] meshes = new com.astraforge.engine.graphics.Mesh[{len(asset_indices)}];')
         for i in range(len(asset_indices)): lines.append(f'    meshes[{i}] = com.astraforge.engine.graphics.ProjectMeshLoader.load(e.projectAssetContext, {i});')
@@ -551,7 +579,7 @@ def java_bootstrap(data, native_core=False, meshes=None, native_script=False):
         material_expr='gltfMaterials[%d]' % asset_indices[o['assetId']] if has_gltf else 'presets[%d]' % o['material']
         lines += [f"    Entity a{i}=new Entity(e.scene.allocateId(), \"Object {i+1}\", {o['shape']}, {material_expr});",
                   f"    a{i}.setStaticProjectMatrix(new float[]{{{values}}});",
-                  f"    a{i}.visible={'true' if visible else 'false'}; e.scene.addEntity(a{i});"]
+                  f"    a{i}.visible={'true' if visible and not component(o,'Camera') else 'false'}; e.scene.addEntity(a{i});"]
         if o.get('assetId') is not None:
             ai=asset_indices[o['assetId']];lines.append(f'    a{i}.projectMesh=meshes[{ai}];')
             m=meshes[ai].get('material')

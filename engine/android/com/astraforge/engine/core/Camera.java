@@ -26,7 +26,31 @@ public final class Camera {
     public final Mat4 viewProjMatrix = new Mat4();
     public final Mat4 invViewProjMatrix = new Mat4();
 
+    private boolean fixedProjectView = false;
+    private final Vec3 projectPosition = new Vec3();
+    private final Vec3 projectTarget = new Vec3();
+
+    /** Set the initial, static, roll-free scene camera. Orbit and shake do not change it. */
+    public void setProjectView(float x, float y, float z, float tx, float ty, float tz, float fov) {
+        projectPosition.set(x, y, z);
+        projectTarget.set(tx, ty, tz);
+        yawRad = (float) Math.atan2(x - tx, z - tz);
+        fovYDeg = fov;
+        fixedProjectView = true;
+    }
+
     public void updateMatrices() {
+        if (fixedProjectView) {
+            position.set(projectPosition);
+            float dx=projectPosition.x-projectTarget.x, dy=projectPosition.y-projectTarget.y, dz=projectPosition.z-projectTarget.z;
+            yawRad=(float)Math.atan2(dx,dz);
+            pitchRad=(float)Math.atan2(dy,Math.sqrt(dx*dx+dz*dz));
+            viewMatrix.lookAt(position, projectTarget, up);
+            projMatrix.perspective(fovYDeg, Math.max(0.2f, aspect), nearPlane, farPlane);
+            Mat4.multiply(projMatrix, viewMatrix, viewProjMatrix);
+            viewProjMatrix.invert(invViewProjMatrix);
+            return;
+        }
         pitchRad = Math.max(-0.18f, Math.min(1.42f, pitchRad));
         distance = Math.max(1.80f, Math.min(24.0f, distance));
 

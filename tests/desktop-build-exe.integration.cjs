@@ -8,7 +8,8 @@ const {compileScene}=require('../desktop-studio/build-runner.cjs');
   if(process.env.ASTRA_TEST_DESKTOP_EXE!=='1') {console.log('SKIP: set ASTRA_TEST_DESKTOP_EXE=1 and install Zig, Python, Node and objdump');return;}
   if(process.platform!=='linux' && process.platform!=='darwin')throw Error('Use Linux or macOS for this toolchain test');
   const root=path.resolve(__dirname,'..');
-  const text=await fs.readFile(path.join(root,'examples/native_mesh_scene.json'),'utf8');
+  const scene=process.env.ASTRA_TEST_DESKTOP_SCENE || 'examples/native_mesh_scene.json';
+  const text=await fs.readFile(path.resolve(root,scene),'utf8');
   const settings=process.env.ASTRA_TEST_ZIG_BIN?{ASTRA_ZIG_BIN:process.env.ASTRA_TEST_ZIG_BIN}:{};
   const result=await compileScene({root,text,target:'exe',scripted:false,settings});
   try {

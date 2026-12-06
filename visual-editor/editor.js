@@ -741,10 +741,6 @@ async function diagnoseTarget(target) {
 $('doctorExe').onclick=()=>void diagnoseTarget('exe');$('doctorApk').onclick=()=>void diagnoseTarget('apk');
 async function buildTarget(target) {
   if(!requireNoDrafts())return;
-  if(model.data.objects.some(object=>object.components.some(component=>component.type==='Camera'))) {
-    const message='Экспорт EXE/APK пока не поддерживает игровую камеру. Сохраните отдельную копию сцены и удалите камеру из копии перед сборкой; исходную сцену не изменяйте.';
-    status(message);alert(message);return;
-  }
   if(globalThis.astraStudio?.desktop) {
     $('buildExe').disabled=$('buildApk').disabled=true;
     try {

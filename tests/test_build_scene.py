@@ -17,13 +17,38 @@ class BuildSceneTests(unittest.TestCase):
         self.assertIn('1.0f,2.0f,3.0f,1.0f',b.cpp_header(p))
         self.assertIn('createByPresetIndex(1)',b.java_bootstrap(p))
         self.assertIn('e.loadMap(2)',b.java_bootstrap(p))
-    def test_v7_camera_export_is_explicitly_rejected(self):
+    def test_v7_camera_codegen_and_validation(self):
+        import copy, math, subprocess
         path=Path(__file__).resolve().parent.parent/'examples/editor_game_camera_scene.json'
-        scene=json.loads(path.read_text(encoding='utf8'))
-        with self.assertRaisesRegex(ValueError,'Scene camera.*not supported'):
-            b.validate(scene)
-        scene['objects']=[o for o in scene['objects'] if not any(c.get('type')=='Camera' for c in o.get('components',[]))]
-        b.validate(scene)
+        scene=json.loads(path.read_text(encoding='utf8')); camera=scene['objects'][1]
+        scene['objects'][0].update(position=[4,-3,2],rotation=[35,20,-15],scale=[2,3,4])
+        camera.update(parentId='cube',position=[1,2,3],rotation=[-30,45,10])
+        b.validate(scene); pose=b.camera_pose(scene)
+        script="""import fs from 'node:fs';import {projectCameraPose} from './engine/web/editor/gameCamera.js';let p=projectCameraPose(JSON.parse(fs.readFileSync(0,'utf8')));console.log(JSON.stringify(p));"""
+        js=json.loads(subprocess.run(['node','--experimental-default-type=module','-e',script],input=json.dumps(scene),capture_output=True,text=True,check=True,cwd=Path(b.ROOT)).stdout)
+        position=[js['target'][i]+[math.cos(js['pitch'])*math.sin(js['yaw']),math.sin(js['pitch']),math.cos(js['pitch'])*math.cos(js['yaw'])][i] for i in range(3)]
+        for actual,expected in zip(pose[:3],position): self.assertAlmostEqual(actual,expected,places=4)
+        for axis,(actual,expected) in enumerate(zip(pose[3:6],js['target'])):
+            # Same view direction, target is intentionally 1024 times farther away.
+            self.assertAlmostEqual((pose[axis]-actual)/1024,position[axis]-expected,places=5)
+        self.assertEqual(pose[6],48)
+        header=b.cpp_header(scene);java=b.java_bootstrap(scene)
+        self.assertIn('ASTRA_PROJECT_HAS_CAMERA=true',header)
+        self.assertIn('e.camera.setProjectView(',java)
+        self.assertIn('a1.visible=false;',java)
+        invalid=copy.deepcopy(scene);invalid['version']=6
+        with self.assertRaises(ValueError):b.validate(invalid)
+        invalid=copy.deepcopy(scene);invalid['objects'].append(dict(copy.deepcopy(camera),id='camera2'))
+        with self.assertRaisesRegex(ValueError,'one camera'):b.validate(invalid)
+        for fov in [None, True, 24, 101, float('nan')]:
+            invalid=copy.deepcopy(scene);invalid['objects'][1]['components'][0]['fov']=fov
+            with self.assertRaises(ValueError):b.validate(invalid)
+        invalid=copy.deepcopy(scene);invalid['assets']=[{'id':'m','name':'m','format':'obj','source':'v 0 0 0'}];invalid['objects'][1]['assetId']='m'
+        with self.assertRaisesRegex(ValueError,'without a model'):b.validate(invalid,check_meshes=False)
+        invalid=copy.deepcopy(scene);invalid['objects'][0]['scale']=[100,100,100];invalid['objects'][1]['position']=[1000,1000,1000];invalid['objects'][0]['position']=[1000,1000,1000]
+        with self.assertRaisesRegex(ValueError,'position exceeds'):b.validate(invalid)
+        scene['objects']=[o for o in scene['objects'] if not b.component(o,'Camera')]
+        b.validate(scene);self.assertIn('ASTRA_PROJECT_HAS_CAMERA=false',b.cpp_header(scene));self.assertNotIn('setProjectView',b.java_bootstrap(scene))
 
     def test_cli_rejects_oversized_project_before_reading(self):
         import subprocess, sys, tempfile
