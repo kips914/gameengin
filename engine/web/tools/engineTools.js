@@ -36,7 +36,41 @@ export class EngineProfiler {
   }
 }
 
+function _matSnapshot(m) {
+  return {
+    name: m.name,
+    albedo: [...m.albedo],
+    metallic: m.metallic,
+    roughness: m.roughness,
+    transmission: m.transmission,
+    ior: m.ior,
+    clearcoat: m.clearcoat,
+    emissive: [...m.emissive],
+    patternType: m.patternType
+  };
+}
+
+function _objSnapshot(e) {
+  return {
+    id: e.id,
+    name: e.name,
+    meshType: e.meshType,
+    material: _matSnapshot(e.material),
+    position: [Number(e.position.x.toFixed(4)), Number(e.position.y.toFixed(4)), Number(e.position.z.toFixed(4))],
+    quaternion: [Number(e.rotation.x.toFixed(5)), Number(e.rotation.y.toFixed(5)), Number(e.rotation.z.toFixed(5)), Number(e.rotation.w.toFixed(5))],
+    scale: [Number(e.scale.x.toFixed(4)), Number(e.scale.y.toFixed(4)), Number(e.scale.z.toFixed(4))],
+    weightKg: e.rigidBody ? Number(e.rigidBody.mass.toFixed(3)) : 0,
+    dynamic: e.rigidBody ? !e.rigidBody.isKinematic : false
+  };
+}
+
 export function serializeSceneToJson(engine) {
+  // "objects" holds only user-placed, editable entities; the hero, floor,
+  // satellites and map are restored from the engine defaults + heroTransform.
+  const objects = engine.entities
+    .filter((e) => e.editable && e.role !== 'hero')
+    .map(_objSnapshot);
+  const hero = engine.hero;
   return JSON.stringify({
     engine: 'AstraForge 3D Mobile Engine',
     version: '2.0.0',
@@ -50,19 +84,8 @@ export function serializeSceneToJson(engine) {
       nanoGI: engine.nanoGI.enabled,
       microShadow: engine.microShadow.enabled
     },
-    entities: engine.entities.map((e) => ({
-      id: e.id,
-      name: e.name,
-      meshType: e.meshType,
-      material: e.material.name,
-      metallic: e.material.metallic,
-      roughness: e.material.roughness,
-      weightKg: e.rigidBody ? Number(e.rigidBody.mass.toFixed(2)) : 0,
-      position: [
-        Number(e.position.x.toFixed(3)),
-        Number(e.position.y.toFixed(3)),
-        Number(e.position.z.toFixed(3))
-      ]
-    }))
+    heroTransform: _objSnapshot(hero),
+    selectedId: engine.selected ? engine.selected.id : null,
+    objects
   }, null, 2);
 }

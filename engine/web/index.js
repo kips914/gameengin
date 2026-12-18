@@ -101,6 +101,7 @@ export class AstraForgeEngine {
     this._qPitch = new Quat();
 
     this._initShowcaseScene();
+    this.selected = this.hero;
   }
 
   registerCustomTech(plugin) {
@@ -120,6 +121,7 @@ export class AstraForgeEngine {
     };
     this.floor = new Entity3D(this.nextId++, 'WorldFloor', MESH_TYPES.FLOOR, floorMat);
     this.floor.isFloor = true;
+    this.floor.locked = true;
     this.floor.position.set(0, this.physics.floorY, 0);
     this.entities.push(this.floor);
 
@@ -131,6 +133,8 @@ export class AstraForgeEngine {
     this.hero.rigidBody = hb;
     this.physics.bodies.push(hb);
     this.entities.push(this.hero);
+    this.hero.role = 'hero';
+    this.hero.editable = true;
 
     this.heroSpring = new SpringJoint(hb, new Vec3(0, 1.75, 0), 1.35, 44.0, 4.8);
     this.physics.joints.push(this.heroSpring);
@@ -148,6 +152,7 @@ export class AstraForgeEngine {
       };
       const sat = new Entity3D(this.nextId++, 'RefSphere' + i, MESH_TYPES.SPHERE, sm);
       sat.isSatellite = true;
+      sat.locked = true;
       sat.scale.set(0.30, 0.30, 0.30);
       sat.orbitAngle = (i * Math.PI * 2) / 3;
       sat.orbitRadius = 1.95;
@@ -273,6 +278,209 @@ export class AstraForgeEngine {
     });
   }
 
+  // ===== Editor API (Unity-like multi-object level editing) =====
+  /** Mark/select an entity by id (defaults to hero). */
+  selectEntity(id) {
+    const e = this.entities.find(x => x.id === id);
+    if (e) this.selected = e;
+    return this.selected;
+  }
+
+  _shapeName(mt) {
+    return ['Куб', 'Сфера', 'Цилиндр', 'Тор', 'Капсула', 'Конус', 'Пол'][mt] || 'Объект';
+  }
+
+  /** Build a quaternion from Euler angles (radians) into q. */
+  _setQuatFromEuler(q, x, y, z) {
+    q.identity();
+    this._qYaw.setAxisAngle(0, 1, 0, y); q.mulLeft(this._qYaw);
+    this._qPitch.setAxisAngle(1, 0, 0, x); q.mulLeft(this._qPitch);
+    const qr = new Quat(); qr.setAxisAngle(0, 0, 1, z); q.mulLeft(qr);
+    return q;
+  }
+
+  /**
+   * Add a user-placed object. spec: { name, meshType, material|materialIndex,
+   * position:[x,y,z], rotationEuler:[x,y,z] rad | quaternion:[x,y,z,w],
+   * scale:number|vec, weightKg, dynamic }.
+   */
+  addEntity(spec = {}) {
+    const meshType = spec.meshType != null ? spec.meshType : MESH_TYPES.CUBE;
+    let material;
+    if (spec.material) material = cloneMaterial(spec.material);
+    else if (spec.materialIndex != null) material = cloneMaterial(MATERIAL_PRESETS[spec.materialIndex]);
+    else material = cloneMaterial(MATERIAL_PRESETS[0]);
+    const name = spec.name || `${this._shapeName(meshType)} ${this.nextId}`;
+    const id = spec.id != null ? spec.id : this.nextId;
+    if (id >= this.nextId) this.nextId = id + 1;
+    const e = new Entity3D(id, name, meshType, material);
+    const pos = spec.position || [0, 0.2, 0];
+    const sc = spec.scale != null ? spec.scale : 1.0;
+    const s = Array.isArray(sc) ? sc : [sc, sc, sc];
+    e.position.set(pos[0], pos[1], pos[2]);
+    if (spec.rotationEuler) this._setQuatFromEuler(e.rotation, spec.rotationEuler[0], spec.rotationEuler[1], spec.rotationEuler[2]);
+    else if (spec.quaternion) { const q = spec.quaternion; e.rotation.x = q[0]; e.rotation.y = q[1]; e.rotation.z = q[2]; e.rotation.w = q[3]; }
+    e.scale.set(s[0], s[1], s[2]);
+    e.editable = true;
+    const rb = new RigidBody(e.id, meshType, spec.weightKg || this.currentWeightKg, s[0]);
+    rb.position.copyFrom(e.position);
+    rb.rotation.copyFrom(e.rotation);
+    const dynamic = !!spec.dynamic;
+    rb.setKinematic(!dynamic);
+    if (dynamic && !this.physics.gravityEnabled) this.setGravity(true);
+    e.rigidBody = rb;
+    this.physics.bodies.push(rb);
+    this.entities.push(e);
+    this.selected = e;
+    this.physics.wakeAll();
+    return e;
+  }
+
+  /** Remove an entity (locked entities like floor/satellites cannot be removed). */
+  removeEntity(id) {
+    const e = this.entities.find(x => x.id === id);
+    if (!e || e.locked) return false;
+    const i = this.entities.indexOf(e);
+    if (i >= 0) this.entities.splice(i, 1);
+    if (e.rigidBody) {
+      const bi = this.physics.bodies.indexOf(e.rigidBody);
+      if (bi >= 0) this.physics.bodies.splice(bi, 1);
+    }
+    const si = this.satellites.indexOf(e);
+    if (si >= 0) this.satellites.splice(si, 1);
+    if (this.selected === e) this.selected = this.hero;
+    return true;
+  }
+
+  /** Duplicate an entity with a small offset and select the copy. */
+  duplicateEntity(id) {
+    const e = this.entities.find(x => x.id === id);
+    if (!e) return null;
+    return this.addEntity({
+      name: e.name + ' копия',
+      meshType: e.meshType,
+      material: e.material,
+      position: [e.position.x + 0.6, e.position.y, e.position.z + 0.6],
+      quaternion: [e.rotation.x, e.rotation.y, e.rotation.z, e.rotation.w],
+      scale: [e.scale.x, e.scale.y, e.scale.z],
+      weightKg: e.rigidBody ? e.rigidBody.mass : this.currentWeightKg,
+      dynamic: e.rigidBody ? !e.rigidBody.isKinematic : false
+    });
+  }
+
+  /** Remove all user-placed objects (keep hero, floor, satellites, map). */
+  clearUserObjects() {
+    const keep = [];
+    for (const e of this.entities) {
+      if (e.editable && !e.locked) {
+        if (e.rigidBody) {
+          const bi = this.physics.bodies.indexOf(e.rigidBody);
+          if (bi >= 0) this.physics.bodies.splice(bi, 1);
+        }
+        const si = this.satellites.indexOf(e);
+        if (si >= 0) this.satellites.splice(si, 1);
+      } else keep.push(e);
+    }
+    this.entities = keep;
+    if (!this.entities.includes(this.selected)) this.selected = this.hero;
+  }
+
+  /** Apply a transform to the selected entity (position/rotation/scale). */
+  setSelectedTransform(t = {}) {
+    const e = this.selected;
+    if (!e) return;
+    if (t.position) e.position.set(t.position[0], t.position[1], t.position[2]);
+    if (t.rotationEuler) this._setQuatFromEuler(e.rotation, t.rotationEuler[0], t.rotationEuler[1], t.rotationEuler[2]);
+    if (t.quaternion) { const q = t.quaternion; e.rotation.x = q[0]; e.rotation.y = q[1]; e.rotation.z = q[2]; e.rotation.w = q[3]; }
+    if (t.scale != null) {
+      const s = t.scale, a = Array.isArray(s) ? s : [s, s, s];
+      e.scale.set(a[0], a[1], a[2]);
+      if (e.rigidBody) e.rigidBody.configureShapeAndMass(e.meshType, e.rigidBody.mass, a[0]);
+    }
+    if (e.rigidBody && e.rigidBody.isKinematic) {
+      e.rigidBody.position.copyFrom(e.position);
+      e.rigidBody.rotation.copyFrom(e.rotation);
+    } else if (e.rigidBody) {
+      e.rigidBody.resetMotionAt(e.position.x, e.position.y, e.position.z);
+      e.rigidBody.rotation.copyFrom(e.rotation);
+      e.rigidBody.wakeUp();
+    }
+    e.updateMatrix();
+  }
+
+  setSelectedShape(meshType) {
+    const e = this.selected; if (!e) return;
+    e.meshType = meshType;
+    if (e.rigidBody) {
+      const wasKin = e.rigidBody.isKinematic;
+      e.rigidBody.configureShapeAndMass(meshType, e.rigidBody.mass, e.scale.x);
+      e.rigidBody.setKinematic(wasKin);
+      e.rigidBody.wakeUp();
+    }
+  }
+
+  setSelectedMaterial(presetIndex) {
+    const e = this.selected; if (!e) return;
+    e.material = cloneMaterial(MATERIAL_PRESETS[presetIndex]);
+    e.updateMatrix();
+  }
+
+  setSelectedMaterialProps(rough, metal) {
+    const e = this.selected; if (!e || !e.material) return;
+    if (rough != null) e.material.roughness = rough;
+    if (metal != null) e.material.metallic = metal;
+  }
+
+  setSelectedScale(s) { this.setSelectedTransform({ scale: s }); }
+
+  setSelectedWeightKg(kg) {
+    const e = this.selected; if (!e || !e.rigidBody) return;
+    e.rigidBody.setWeightKg(kg);
+    if (!e.rigidBody.isKinematic) this.physics.wakeAll();
+  }
+
+  /** Toggle physics simulation on a single entity (kinematic = static). */
+  setEntityDynamic(e, dynamic) {
+    if (!e || !e.rigidBody) return;
+    if (dynamic && !this.physics.gravityEnabled) this.setGravity(true);
+    e.rigidBody.setKinematic(!dynamic);
+    if (!dynamic) { e.rigidBody.position.copyFrom(e.position); e.rigidBody.rotation.copyFrom(e.rotation); }
+    this.physics.wakeAll();
+  }
+
+  setHeroTransform(t) {
+    if (!t) return;
+    if (t.position) this.hero.position.set(t.position[0], t.position[1], t.position[2]);
+    if (t.quaternion) { const q = t.quaternion; this.hero.rotation.x = q[0]; this.hero.rotation.y = q[1]; this.hero.rotation.z = q[2]; this.hero.rotation.w = q[3]; }
+    if (t.scale != null) { const s = t.scale, a = Array.isArray(s) ? s : [s, s, s]; this.hero.scale.set(a[0], a[1], a[2]); }
+    if (this.hero.rigidBody) { this.hero.rigidBody.position.copyFrom(this.hero.position); this.hero.rigidBody.rotation.copyFrom(this.hero.rotation); }
+    this.hero.updateMatrix();
+  }
+
+  /** Rebuild the scene from a saved level JSON (applied on top of the showcase world). */
+  loadSceneFromJson(text) {
+    const data = typeof text === 'string' ? JSON.parse(text) : text;
+    if (typeof data.mapIndex === 'number') this.loadMap(data.mapIndex);
+    if (typeof data.sunAzimuthDeg === 'number') this.sunAzimuthDeg = data.sunAzimuthDeg;
+    if (typeof data.sunElevationDeg === 'number') this.sunElevationDeg = data.sunElevationDeg;
+    this.updateSun();
+    if (data.customTech) {
+      if (typeof data.customTech.liteRay === 'boolean') this.liteRay.enabled = data.customTech.liteRay;
+      if (typeof data.customTech.hyperOpt === 'boolean') this.hyperOpt.setEnabled(data.customTech.hyperOpt);
+      if (typeof data.customTech.nanoGI === 'boolean') this.nanoGI.enabled = data.customTech.nanoGI;
+      if (typeof data.customTech.microShadow === 'boolean') this.microShadow.enabled = data.customTech.microShadow;
+    }
+    if (typeof data.heroWeightKg === 'number') {
+      this.currentWeightKg = data.heroWeightKg;
+      if (this.hero.rigidBody) this.hero.rigidBody.setWeightKg(data.heroWeightKg);
+    }
+    if (data.heroTransform) this.setHeroTransform(data.heroTransform);
+    this.clearUserObjects();
+    if (Array.isArray(data.objects)) for (const o of data.objects) this.addEntity(o);
+    if (data.selectedId != null) this.selectEntity(data.selectedId);
+    return data;
+  }
+
   applyGraphicsPreset(preset) {
     if (preset === 'low') {
       this.liteRay.enabled = false;
@@ -335,7 +543,20 @@ export class AstraForgeEngine {
       }
     }
 
-    if (this.hero.rigidBody.isKinematic) {
+    if (this.selected && this.selected !== this.hero) {
+      // Editor: pointer-drag spins the selected (non-hero) object directly.
+      const tgt = this.selected;
+      if (Math.abs(this.spinVelY) > 1e-4 || Math.abs(this.spinVelX) > 1e-4) {
+        this._qYaw.setAxisAngle(0, 1, 0, this.spinVelY * dt);
+        this._qPitch.setAxisAngle(1, 0, 0, this.spinVelX * dt);
+        tgt.rotation.mulLeft(this._qYaw);
+        tgt.rotation.mulLeft(this._qPitch);
+        tgt.updateMatrix();
+        if (tgt.rigidBody && tgt.rigidBody.isKinematic) {
+          tgt.rigidBody.rotation.copyFrom(tgt.rotation);
+        }
+      }
+    } else if (this.hero.rigidBody.isKinematic) {
       let wy = this.spinVelY;
       const wx = this.spinVelX;
       if (this.autoRotate && Math.abs(wy) < 0.85 && Math.abs(wx) < 0.35) wy += 0.72;
@@ -355,6 +576,14 @@ export class AstraForgeEngine {
     const decay = Math.max(0, 1.0 - 4.2 * dt);
     this.spinVelX *= decay;
     this.spinVelY *= decay;
+
+    // Keep static (kinematic) placed objects' colliders in sync with their transform.
+    for (const e of this.entities) {
+      if (e !== this.hero && e.rigidBody && e.rigidBody.isKinematic) {
+        e.rigidBody.position.copyFrom(e.position);
+        e.rigidBody.rotation.copyFrom(e.rotation);
+      }
+    }
 
     this.physics.step(dt, this.elapsedSec);
     for (const e of this.entities) {
@@ -382,7 +611,7 @@ export class AstraForgeEngine {
     this.camera.view.lookAt(this.camera.position, this.camera.target, new Vec3(0, 1, 0));
     this.camera.proj.perspective((this.camera.fov * Math.PI) / 180, sw / Math.max(1, sh), 0.12, 65.0);
     Mat4.multiply(this.camera.proj, this.camera.view, this.camera.vp);
-    Mat4.invert(this.camera.vp, this.camera.invVP);
+    this.camera.vp.invert(this.camera.invVP);
 
     this.techRegistry.updateAll(this, dt);
     const techMs = this.liteRay.lastCpuMs + this.hyperOpt.lastCpuMs;

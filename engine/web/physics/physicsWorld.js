@@ -556,8 +556,8 @@ export class PhysicsWorld {
     this.sleepingCount = 0;
     for (const b of this.bodies) {
       if (b.isStatic || b.isKinematic) continue;
-      const v2 = b.linearVelocity.lenSq();
-      const w2 = b.angularVelocity.lenSq();
+      const v2 = b.linearVelocity.lengthSq();
+      const w2 = b.angularVelocity.lengthSq();
       if (this.sleepOptimizationEnabled && !this.vortexEnabled && !this.buoyancyEnabled && v2 < 0.0022 && w2 < 0.008) {
         b.sleepTimer += clamped;
         if (b.sleepTimer > 0.65) {

@@ -1,0 +1,35 @@
+{
+  "name": "astraforge-level-editor",
+  "version": "2.0.0",
+  "description": "AstraForge 3D — Unity-style Level Editor, packaged as a Windows EXE via Electron",
+  "main": "main.js",
+  "author": "AstraForge",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --x64"
+  },
+  "build": {
+    "appId": "com.astraforge.leveleditor",
+    "productName": "AstraForge Level Editor",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "README.md",
+      "../studio/**/*",
+      "../engine/**/*",
+      "../tools/**/*"
+    ],
+    "win": {
+      "target": ["portable"],
+      "artifactName": "AstraForge-Level-Editor-${version}.${ext}"
+    }
+  },
+  "devDependencies": {
+    "electron": "^30.5.1",
+    "electron-builder": "^24.13.3"
+  }
+}

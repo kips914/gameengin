@@ -1,0 +1,55 @@
+name: Build Windows EXE (AstraForge Level Editor)
+
+on:
+  push:
+    branches: ["arena/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        working-directory: desktop
+        run: npm install --no-audit --no-fund
+
+      - name: Build Windows EXE (portable)
+        working-directory: desktop
+        run: npm run dist
+
+      - name: List build output
+        working-directory: desktop
+        run: ls -la dist
+
+      - name: Upload EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AstraForge-Level-Editor-Windows
+          path: desktop/dist/*.exe
+
+      - name: Publish GitHub Release
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd desktop
+          ASSET=$(ls dist/*.exe | head -n1)
+          echo "Publishing asset: $ASSET"
+          gh release create editor-exe-v2.0.0 "$ASSET" \
+            --repo kips914/gameengin \
+            --title "AstraForge Level Editor 2.0.0 (Windows EXE)" \
+            --notes "Portable Windows EXE редактора уровней AstraForge 3D v2.0 (Electron). Запуск без прав администратора."
