@@ -86,7 +86,7 @@ namespace AstraForge.Editor
 
             panel.Controls.Add(SectionLabel("Карта мира"));
             _mapCombo = new ComboBox { Width = 276, DropDownStyle = ComboBoxStyle.DropDownList };
-            for (int i = 0; i < World.MapNames.Names.Length; i++) _mapCombo.Items.Add(MapNames.Names[i]);
+            for (int i = 0; i < MapNames.Names.Length; i++) _mapCombo.Items.Add(MapNames.Names[i]);
             _mapCombo.SelectedIndex = _engine.worldMap.currentMap;
             _mapCombo.SelectedIndexChanged += (s, e) => _engine.LoadMap(_mapCombo.SelectedIndex);
             panel.Controls.Add(_mapCombo);
