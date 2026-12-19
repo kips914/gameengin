@@ -39,7 +39,7 @@ namespace AstraForge.Renderer
             _waterProg = new GLProgram(Shaders.WATER_VERT, Shaders.WATER_FRAG);
             _postProg = new GLProgram(Shaders.POST_VERT, Shaders.POST_FRAG);
             _wireProg = new GLProgram(Shaders.WIRE_VERT, Shaders.WIRE_FRAG);
-            _emptyVao = GL.CreateVertexArray();
+            _emptyVao = GL.GenVertexArray();
         }
 
         public override void SetInt(string name, int value) { if (_sinkProg != null) _sinkProg.SetInt(name, value); }
@@ -99,19 +99,19 @@ namespace AstraForge.Renderer
                 GL.DeleteRenderbuffer(_sceneDepth);
             }
             _fboW = w; _fboH = h;
-            _sceneColor = GL.CreateTexture(TextureTarget.Texture2D);
+            _sceneColor = GL.GenTexture();
             GL.BindTexture(TextureTarget.Texture2D, _sceneColor);
             GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.Rgba8, w, h, 0, PixelFormat.Rgba, PixelType.UnsignedByte, IntPtr.Zero);
-            GL.TexParameteri(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Linear);
-            GL.TexParameteri(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
-            GL.TexParameteri(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
-            GL.TexParameteri(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
+            GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Linear);
+            GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
+            GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
+            GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
 
-            _sceneDepth = GL.CreateRenderbuffer();
+            _sceneDepth = GL.GenRenderbuffer();
             GL.BindRenderbuffer(RenderbufferTarget.Renderbuffer, _sceneDepth);
             GL.RenderbufferStorage(RenderbufferTarget.Renderbuffer, RenderbufferStorage.DepthComponent24, w, h);
 
-            _sceneFbo = GL.CreateFramebuffer();
+            _sceneFbo = GL.GenFramebuffer();
             GL.BindFramebuffer(FramebufferTarget.Framebuffer, _sceneFbo);
             GL.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, TextureTarget.Texture2D, _sceneColor, 0);
             GL.FramebufferRenderbuffer(FramebufferTarget.Framebuffer, FramebufferAttachment.DepthAttachment, RenderbufferTarget.Renderbuffer, _sceneDepth);
@@ -309,9 +309,9 @@ namespace AstraForge.Renderer
             int n = cloth.cols * cloth.rows;
             if (_clothVao == 0)
             {
-                _clothVao = GL.CreateVertexArray();
-                _clothVbo = GL.CreateBuffer();
-                _clothIbo = GL.CreateBuffer();
+                _clothVao = GL.GenVertexArray();
+                _clothVbo = GL.GenBuffer();
+                _clothIbo = GL.GenBuffer();
                 _clothVertCount = n;
                 var idx = new List<int>();
                 for (int r = 0; r < cloth.rows; r++)

@@ -18,7 +18,8 @@ namespace AstraForge.Renderer
             GL.AttachShader(Handle, vs);
             GL.AttachShader(Handle, fs);
             GL.LinkProgram(Handle);
-            if (GL.GetProgram(Handle, GetProgramParameterName.LinkStatus) != 1)
+            GL.GetProgram(Handle, GetProgramParameterName.LinkStatus, out int plink);
+            if (plink != 1)
                 throw new Exception("Program link failed: " + GL.GetProgramInfoLog(Handle));
             GL.DeleteShader(vs);
             GL.DeleteShader(fs);
@@ -29,7 +30,8 @@ namespace AstraForge.Renderer
             int s = GL.CreateShader(type);
             GL.ShaderSource(s, src);
             GL.CompileShader(s);
-            if (GL.GetShader(s, ShaderParameter.CompileStatus) != 1)
+            GL.GetShader(s, ShaderParameter.CompileStatus, out int compiled);
+            if (compiled != 1)
                 throw new Exception($"{type} compile failed:\n{GL.GetShaderInfoLog(s)}\n--- source head ---\n" + src.Substring(0, System.Math.Min(200, src.Length)));
             return s;
         }

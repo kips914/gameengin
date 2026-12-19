@@ -19,10 +19,10 @@ namespace AstraForge.Renderer
             var m = new GLMesh();
             m.VertexCount = md.VertexCount;
 
-            m.Vao = GL.CreateVertexArray();
+            m.Vao = GL.GenVertexArray();
             GL.BindVertexArray(m.Vao);
 
-            m.Vbo = GL.CreateBuffer();
+            m.Vbo = GL.GenBuffer();
             GL.BindBuffer(BufferTarget.ArrayBuffer, m.Vbo);
             GL.BufferData(BufferTarget.ArrayBuffer, md.Vertices.Length * 4, md.Vertices, BufferUsageHint.StaticDraw);
 
@@ -34,12 +34,12 @@ namespace AstraForge.Renderer
             GL.EnableVertexAttribArray(2);
             GL.VertexAttribPointer(2, 2, VertexAttribPointerType.Float, false, 32, 24);
 
-            m.Ibo = GL.CreateBuffer();
+            m.Ibo = GL.GenBuffer();
             GL.BindBuffer(BufferTarget.ElementArrayBuffer, m.Ibo);
             GL.BufferData(BufferTarget.ElementArrayBuffer, md.Indices.Length * 2, md.Indices, BufferUsageHint.StaticDraw);
             m.IndexCount = md.Indices.Length;
 
-            m.WireIbo = GL.CreateBuffer();
+            m.WireIbo = GL.GenBuffer();
             GL.BindBuffer(BufferTarget.ElementArrayBuffer, m.WireIbo);
             GL.BufferData(BufferTarget.ElementArrayBuffer, md.WireIndices.Length * 2, md.WireIndices, BufferUsageHint.StaticDraw);
             m.WireIndexCount = md.WireIndices.Length;
