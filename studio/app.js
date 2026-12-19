@@ -7,7 +7,13 @@ import {
 } from '../engine/web/index.js';
 
 const canvas = document.getElementById('glCanvas');
-const engine = new AstraForgeEngine(canvas);
+let engine;
+try {
+  engine = new AstraForgeEngine(canvas);
+} catch (err) {
+  if (window.__showErr) window.__showErr((err && err.stack) || String(err));
+  throw err;
+}
 
 const SHAPE_GLYPH = ['■', '●', '▮', '◍', '⬭', '▲', '▬'];
 const SHAPE_NAME = ['Куб', 'Шар', 'Цилиндр', 'Тор', 'Капсула', 'Конус', 'Пол'];
@@ -640,10 +646,19 @@ syncInspector();
 
 // Main 60-120Hz Render Loop
 let prevTime = performance.now();
+let loopStopped = false;
 function animate(now) {
   const dt = Math.min(0.1, Math.max(0.001, (now - prevTime) / 1000));
   prevTime = now;
-  engine.step(dt);
+  try {
+    engine.step(dt);
+  } catch (err) {
+    if (!loopStopped) {
+      loopStopped = true;
+      if (window.__showErr) window.__showErr((err && err.stack) || String(err) + '\n\n(цикл рендера остановлен — исправьте ошибку)');
+    }
+    return;
+  }
   requestAnimationFrame(animate);
 }
 requestAnimationFrame(animate);

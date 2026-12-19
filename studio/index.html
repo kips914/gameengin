@@ -284,6 +284,20 @@
     </aside>
   </main>
 
-  <script type="module" src="./app.js"></script>
-</body>
+    <div id="errOverlay" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(10,12,20,0.95);color:#fca5a5;font:13px/1.55 ui-monospace,Menlo,monospace;padding:24px;overflow:auto;white-space:pre-wrap;"></div>
+
+    <script>
+      window.__showErr = function (msg) {
+        var el = document.getElementById('errOverlay');
+        if (el) { el.style.display = 'block'; el.textContent = '⚠ Ошибка движка AstraForge:\n\n' + msg; }
+      };
+      window.addEventListener('error', function (e) {
+        window.__showErr((e.error && e.error.stack) || e.message || String(e));
+      });
+      window.addEventListener('unhandledrejection', function (e) {
+        window.__showErr('Promise rejection:\n' + ((e.reason && e.reason.stack) || e.reason));
+      });
+    </script>
+    <script type="module" src="./app.js"></script>
+  </body>
 </html>
