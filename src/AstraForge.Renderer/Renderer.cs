@@ -42,8 +42,8 @@ namespace AstraForge.Renderer
             _emptyVao = GL.CreateVertexArray();
         }
 
-        public void SetInt(string name, int value) { if (_sinkProg != null) _sinkProg.SetInt(name, value); }
-        public void SetVec4Array(string name, float[] data, int count) { if (_sinkProg != null) _sinkProg.SetVec4Array(name, data, count); }
+        public override void SetInt(string name, int value) { if (_sinkProg != null) _sinkProg.SetInt(name, value); }
+        public override void SetVec4Array(string name, float[] data, int count) { if (_sinkProg != null) _sinkProg.SetVec4Array(name, data, count); }
 
         private GLMesh GetMesh(int meshType)
         {
