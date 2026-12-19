@@ -8,14 +8,14 @@ using OpenTK.Windowing.Common;
 using AstraForge.Engine;
 using AstraForge.Engine.Scene;
 using AstraForge.Engine.World;
-using Renderer = AstraForge.Renderer.Renderer;
+using GlRenderer = AstraForge.Renderer.Renderer;
 
 namespace AstraForge.Editor
 {
     public class MainForm : Form
     {
         private AstraForgeEngine _engine;
-        private Renderer _renderer;
+        private GlRenderer _renderer;
         private GLControl _gl;
         private Timer _timer;
         private Stopwatch _sw = new Stopwatch();
@@ -62,7 +62,7 @@ namespace AstraForge.Editor
             Load += (s, e) =>
             {
                 _gl.MakeCurrent();
-                _renderer = new Renderer();
+                _renderer = new GlRenderer();
                 _sw.Start();
                 _lastNs = _sw.ElapsedTicks;
                 _timer = new Timer { Interval = 16 };
