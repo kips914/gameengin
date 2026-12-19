@@ -223,6 +223,7 @@ export class WebGL2Renderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.fboTex, 0);
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, this.fboDepth);
+    this._fboOk = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
@@ -247,8 +248,15 @@ export class WebGL2Renderer {
     const rh = Math.max(64, Math.round(screenH * scale));
     this._ensureFbo(rw, rh);
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
-    gl.viewport(0, 0, rw, rh);
+    // If the offscreen FBO is not framebuffer-complete (driver/limits), render
+    // directly to the screen so we always get a visible frame instead of black.
+    const useFbo = this._fboOk;
+    const targetFB = useFbo ? this.fbo : null;
+    const targetW = useFbo ? rw : screenW;
+    const targetH = useFbo ? rh : screenH;
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, targetFB);
+    gl.viewport(0, 0, targetW, targetH);
     gl.clearColor(0.06, 0.09, 0.16, 1.0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
@@ -423,19 +431,22 @@ export class WebGL2Renderer {
     }
 
     // 5. Fullscreen HyperOpt™ CAS Sharpening + ACES Filmic Upscale
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, screenW, screenH);
-    gl.disable(gl.DEPTH_TEST);
+    // (only when we actually rendered the scene into the offscreen FBO)
+    if (useFbo) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, screenW, screenH);
+      gl.disable(gl.DEPTH_TEST);
 
-    this.postShader.use(gl);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.fboTex);
-    this.postShader.setInt(gl, 'u_SceneTex', 0);
-    this.postShader.setVec2(gl, 'u_TexelSize', 1.0 / rw, 1.0 / rh);
-    this.postShader.setFloat(gl, 'u_Sharpness', engine.hyperOpt.casSharpness);
-    gl.bindVertexArray(this.emptyVao);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-    gl.bindVertexArray(null);
-    this.lastDrawCalls++;
+      this.postShader.use(gl);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.fboTex);
+      this.postShader.setInt(gl, 'u_SceneTex', 0);
+      this.postShader.setVec2(gl, 'u_TexelSize', 1.0 / rw, 1.0 / rh);
+      this.postShader.setFloat(gl, 'u_Sharpness', engine.hyperOpt.casSharpness);
+      gl.bindVertexArray(this.emptyVao);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.bindVertexArray(null);
+      this.lastDrawCalls++;
+    }
   }
 }

@@ -2,3 +2,11 @@ __pycache__/
 *.py[cod]
 *.idsig
 .DS_Store
+
+# .NET build output
+bin/
+obj/
+[Aa]rtifacts/
+publish/
+*.user
+.vs/
