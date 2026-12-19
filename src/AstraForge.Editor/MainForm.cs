@@ -223,7 +223,7 @@ namespace AstraForge.Editor
         private void AddObject()
         {
             double a = _engine.elapsedSec * 0.7 + 1.0;
-            float x = (float)Math.Cos(a) * 0.9f, z = (float)Math.Sin(a) * 0.9f;
+            float x = (float)System.Math.Cos(a) * 0.9f, z = (float)System.Math.Sin(a) * 0.9f;
             _engine.AddEntity(new AddEntitySpec
             {
                 meshType = _shapeCombo.SelectedIndex,
@@ -262,8 +262,8 @@ namespace AstraForge.Editor
                 _shapeCombo.SelectedIndex = sel.meshType;
             if (sel.rigidBody != null)
             {
-                int v = (int)Math.Round(sel.rigidBody.mass * 10f);
-                _weightTrack.Value = Math.Max(_weightTrack.Minimum, Math.Min(_weightTrack.Maximum, v));
+                int v = (int)System.Math.Round(sel.rigidBody.mass * 10f);
+                _weightTrack.Value = System.Math.Max(_weightTrack.Minimum, System.Math.Min(_weightTrack.Maximum, v));
             }
             _gravityChk.Checked = _engine.physics.gravityEnabled;
         }
@@ -314,7 +314,7 @@ namespace AstraForge.Editor
         {
             if (e.Button == MouseButtons.Left && _dragging)
             {
-                int dist = Math.Abs(e.X - _downX) + Math.Abs(e.Y - _downY);
+                int dist = System.Math.Abs(e.X - _downX) + System.Math.Abs(e.Y - _downY);
                 if (dist < 4)
                 {
                     int id = _engine.PickEntity(e.X, e.Y, _gl.ClientSize.Width, _gl.ClientSize.Height);

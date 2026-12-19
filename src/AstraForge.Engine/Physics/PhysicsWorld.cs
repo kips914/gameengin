@@ -89,7 +89,7 @@ namespace AstraForge.Engine.Physics
             long t0 = Stopwatch.GetTimestamp();
             float clamped = MathF.Min(dt, 0.033f);
             int bodyCount = bodies.Count;
-            int steps = bodyCount > 28 ? 2 : Math.Max(1, subSteps);
+            int steps = bodyCount > 28 ? 2 : System.Math.Max(1, subSteps);
             float h = clamped / steps;
 
             for (int s = 0; s < steps; s++)
@@ -354,10 +354,10 @@ namespace AstraForge.Engine.Physics
             for (int i = 0; i < n; i++)
             {
                 RigidBody b = bodies[i];
-                int minCX = Math.Max(0, Math.Min(GRID_DIM - 1, (int)(((b.aabbMinX + GRID_HALF) / CELL_SIZE))));
-                int maxCX = Math.Max(0, Math.Min(GRID_DIM - 1, (int)(((b.aabbMaxX + GRID_HALF) / CELL_SIZE))));
-                int minCZ = Math.Max(0, Math.Min(GRID_DIM - 1, (int)(((b.aabbMinZ + GRID_HALF) / CELL_SIZE))));
-                int maxCZ = Math.Max(0, Math.Min(GRID_DIM - 1, (int)(((b.aabbMaxZ + GRID_HALF) / CELL_SIZE))));
+                int minCX = System.Math.Max(0, System.Math.Min(GRID_DIM - 1, (int)(((b.aabbMinX + GRID_HALF) / CELL_SIZE))));
+                int maxCX = System.Math.Max(0, System.Math.Min(GRID_DIM - 1, (int)(((b.aabbMaxX + GRID_HALF) / CELL_SIZE))));
+                int minCZ = System.Math.Max(0, System.Math.Min(GRID_DIM - 1, (int)(((b.aabbMinZ + GRID_HALF) / CELL_SIZE))));
+                int maxCZ = System.Math.Max(0, System.Math.Min(GRID_DIM - 1, (int)(((b.aabbMaxZ + GRID_HALF) / CELL_SIZE))));
 
                 for (int cz = minCZ; cz <= maxCZ; cz++)
                 {
@@ -375,7 +375,7 @@ namespace AstraForge.Engine.Physics
 
             _stampId++;
             if (_stampId > 100000000) { for (int i = 0; i < _pairStamp.Length; i++) _pairStamp[i] = 0; _stampId = 1; }
-            int maxTrack = Math.Min(n, 64);
+            int maxTrack = System.Math.Min(n, 64);
 
             for (int cell = 0; cell < GRID_CELLS; cell++)
             {
@@ -386,7 +386,7 @@ namespace AstraForge.Engine.Physics
                     for (int pB = _nodeNext[pA]; pB != -1; pB = _nodeNext[pB])
                     {
                         int j = _nodeBodyIdx[pB];
-                        int lo = Math.Min(i, j), hi = Math.Max(i, j);
+                        int lo = System.Math.Min(i, j), hi = System.Math.Max(i, j);
                         if (hi < maxTrack)
                         {
                             int pKey = lo * 64 + hi;

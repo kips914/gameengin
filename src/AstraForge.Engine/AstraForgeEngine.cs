@@ -96,7 +96,7 @@ namespace AstraForge.Engine
                 MathF.Cos(az) * MathF.Cos(el),
                 MathF.Sin(el),
                 MathF.Sin(az) * MathF.Cos(el)).Normalize();
-            sunIntensity = MathF.Lerp(0.7f, 1.35f, MathF.Sin(el));
+            sunIntensity = 0.7f + (1.35f - 0.7f) * MathF.Sin(el);
         }
 
         // ---- cached primitive meshes ----
@@ -790,7 +790,7 @@ namespace AstraForge.Engine
         }
 
         private int _lastW = 1, _lastH = 1;
-        public void SetViewport(int w, int h) { _lastW = Math.Max(1, w); _lastH = Math.Max(1, h); }
+        public void SetViewport(int w, int h) { _lastW = System.Math.Max(1, w); _lastH = System.Math.Max(1, h); }
 
         public int PickEntity(float screenX, float screenY, int width, int height)
         {

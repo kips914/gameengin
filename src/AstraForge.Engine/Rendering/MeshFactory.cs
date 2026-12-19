@@ -8,7 +8,7 @@ namespace AstraForge.Engine.Rendering
         public static MeshData CreateBeveledCubeData(float halfSize = 0.62f, int bevelTier = 3)
         {
             var b = new MeshBuilder();
-            int segs = Math.Max(2, bevelTier * 4);
+            int segs = System.Math.Max(2, bevelTier * 4);
             float bevel = halfSize * 0.085f;
             float inner = halfSize - bevel;
             float[][] axes = new float[][]
@@ -39,9 +39,9 @@ namespace AstraForge.Engine.Rendering
                         float wx = ux0 * sx + uy0 * sy + uz0 * halfSize;
                         float wy = ux1 * sx + uy1 * sy + uz1 * halfSize;
                         float wz = ux2 * sx + uy2 * sy + uz2 * halfSize;
-                        float cx = Math.Max(-inner, Math.Min(inner, wx));
-                        float cy = Math.Max(-inner, Math.Min(inner, wy));
-                        float cz = Math.Max(-inner, Math.Min(inner, wz));
+                        float cx = System.Math.Max(-inner, System.Math.Min(inner, wx));
+                        float cy = System.Math.Max(-inner, System.Math.Min(inner, wy));
+                        float cz = System.Math.Max(-inner, System.Math.Min(inner, wz));
                         float dx = wx - cx, dy = wy - cy, dz = wz - cz;
                         float dLen = MathF.Sqrt(dx * dx + dy * dy + dz * dz);
                         float nx = uz0, ny = uz1, nz = uz2;

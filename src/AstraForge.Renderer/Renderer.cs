@@ -144,13 +144,13 @@ namespace AstraForge.Renderer
 
         public void Render(AstraForgeEngine engine, int width, int height)
         {
-            width = Math.Max(1, width); height = Math.Max(1, height);
+            width = System.Math.Max(1, width); height = System.Math.Max(1, height);
             EnsureMapMeshes(engine);
             EnsureWater();
 
             float scale = engine.hyperOpt.GetEffectiveScale();
-            int tw = Math.Max(1, (int)MathF.Round(width * scale));
-            int th = Math.Max(1, (int)MathF.Round(height * scale));
+            int tw = System.Math.Max(1, (int)MathF.Round(width * scale));
+            int th = System.Math.Max(1, (int)MathF.Round(height * scale));
 
             EnsureTarget(tw, th);
 

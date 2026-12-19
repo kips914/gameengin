@@ -30,7 +30,7 @@ namespace AstraForge.Renderer
             GL.ShaderSource(s, src);
             GL.CompileShader(s);
             if (GL.GetShader(s, ShaderParameter.CompileStatus) != 1)
-                throw new Exception($"{type} compile failed:\n{GL.GetShaderInfoLog(s)}\n--- source head ---\n" + src.Substring(0, Math.Min(200, src.Length)));
+                throw new Exception($"{type} compile failed:\n{GL.GetShaderInfoLog(s)}\n--- source head ---\n" + src.Substring(0, System.Math.Min(200, src.Length)));
             return s;
         }
 

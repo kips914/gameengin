@@ -54,7 +54,7 @@ namespace AstraForge.Engine.World
 
         public void BuildMap(int mapType, AstraForgeEngine engine)
         {
-            currentMap = Math.Max(0, Math.Min(4, mapType));
+            currentMap = System.Math.Max(0, System.Math.Min(4, mapType));
             version++;
             mapBatches.Clear();
             mapProxies.Clear();
@@ -142,7 +142,7 @@ namespace AstraForge.Engine.World
                 glass.AddBox(hx - wx * 0.52f, fy + wy * 1.12f, fz, 0.19f, 0.20f, 0.04f, 0);
                 glass.AddBox(hx + wx * 0.52f, fy + wy * 1.12f, fz, 0.19f, 0.20f, 0.04f, 0);
 
-                mapProxies.Add(new[] { hx, cy + 0.2f, hz, Math.Max(wx, wy) * 1.05f, 0.92f, 0.76f, 0.58f });
+                mapProxies.Add(new[] { hx, cy + 0.2f, hz, System.Math.Max(wx, wy) * 1.05f, 0.92f, 0.76f, 0.58f });
             }
 
             float[][] trees = {
@@ -198,7 +198,7 @@ namespace AstraForge.Engine.World
                 bld.AddBox(tx, fy + hy * 2 + 0.14f, tz, hx * 0.55f, 0.14f, hz * 0.55f, 0);
                 physics.staticColliders.Add(new StaticBoxCollider(tx, cy, tz, hx, hy, hz, 0, 0.52f, 0.42f));
                 if (i < 6)
-                    mapProxies.Add(new[] { tx, fy + Math.Min(hy, 1.5f), tz, Math.Max(hx, hz) * 1.25f, 0.42f, 0.62f, 0.88f });
+                    mapProxies.Add(new[] { tx, fy + System.Math.Min(hy, 1.5f), tz, System.Math.Max(hx, hz) * 1.25f, 0.42f, 0.62f, 0.88f });
             }
 
             _addBatch(sidewalks, Mat(new[] { 0.46f, 0.48f, 0.53f }, 0.05f, 0.58f));
