@@ -8,7 +8,7 @@ using OpenTK.Windowing.Common;
 using AstraForge.Engine;
 using AstraForge.Engine.Scene;
 using AstraForge.Engine.World;
-using AstraForge.Renderer;
+using Renderer = AstraForge.Renderer.Renderer;
 
 namespace AstraForge.Editor
 {
