@@ -499,9 +499,9 @@ namespace AstraForge.Engine
             {
                 if (ct.TryGetProperty("liteRay", out var v) && v.ValueKind == JsonValueKind.True) liteRay.enabled = true;
                 else if (ct.TryGetProperty("liteRay", out v) && v.ValueKind == JsonValueKind.False) liteRay.enabled = false;
-                if (ct.TryGetProperty("hyperOpt", out v) && v.ValueKind == JsonValueKind.Boolean) hyperOpt.SetEnabled(v.GetBoolean());
-                if (ct.TryGetProperty("nanoGI", out v) && v.ValueKind == JsonValueKind.Boolean) nanoGI.enabled = v.GetBoolean();
-                if (ct.TryGetProperty("microShadow", out v) && v.ValueKind == JsonValueKind.Boolean) microShadow.enabled = v.GetBoolean();
+                if (ct.TryGetProperty("hyperOpt", out v) && (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.False)) hyperOpt.SetEnabled(v.GetBoolean());
+                if (ct.TryGetProperty("nanoGI", out v) && (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.False)) nanoGI.enabled = v.GetBoolean();
+                if (ct.TryGetProperty("microShadow", out v) && (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.False)) microShadow.enabled = v.GetBoolean();
             }
             if (data.TryGetProperty("heroWeightKg", out var hw) && hw.ValueKind == JsonValueKind.Number)
             {
@@ -536,7 +536,7 @@ namespace AstraForge.Engine
             if (o.TryGetProperty("quaternion", out v)) spec.quaternion = ReadFloats(v, 4);
             if (o.TryGetProperty("scale", out v) && v.ValueKind == JsonValueKind.Number) spec.scale = v.GetSingle();
             if (o.TryGetProperty("weightKg", out v) && v.ValueKind == JsonValueKind.Number) spec.weightKg = v.GetSingle();
-            if (o.TryGetProperty("dynamic", out v) && v.ValueKind == JsonValueKind.Boolean) spec.dynamic = v.GetBoolean();
+            if (o.TryGetProperty("dynamic", out v) && (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.False)) spec.dynamic = v.GetBoolean();
             if (o.TryGetProperty("material", out v) && v.ValueKind == JsonValueKind.Object) spec.material = ParseMaterialJson(v);
             else if (o.TryGetProperty("materialIndex", out v) && v.ValueKind == JsonValueKind.Number) spec.materialIndex = v.GetInt32();
             return spec;
