@@ -32,6 +32,9 @@ namespace AstraForge.Editor
         private int _statusTick = 0;
         private bool _playing = false;
         private bool _suppress = false;
+        private bool _gameView = false;
+        private bool _prevViewBeforePlay = false;
+        private Button _sceneTab, _gameTab;
 
         private static readonly string[] SHAPES = { "Cube", "Sphere", "Cylinder", "Torus", "Capsule", "Cone", "Plane" };
 
@@ -76,9 +79,19 @@ namespace AstraForge.Editor
             _hierarchy.SelectedIndexChanged += (s, e) => OnHierarchySelect();
             hierPanel.Controls.Add(_hierarchy);
 
-            // Scene
+            // Scene / Game viewport
             var scenePanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.Black };
-            scenePanel.Controls.Add(new Label { Text = "Scene", Dock = DockStyle.Top, Height = 20, ForeColor = Color.FromArgb(120, 200, 255), BackColor = Color.FromArgb(30, 32, 42), Padding = new Padding(6, 2, 0, 0) });
+            var sceneHeader = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 30, BackColor = Color.FromArgb(30, 32, 42), FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(4, 2, 0, 2) };
+            _sceneTab = new Button { Text = "Scene", Width = 84, Height = 24, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(50, 120, 200), ForeColor = Color.White };
+            _gameTab = new Button { Text = "Game", Width = 84, Height = 24, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(30, 32, 42), ForeColor = Color.White };
+            var setGameCam = new Button { Text = "Set Game Cam", Width = 120, Height = 24, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(40, 44, 56), ForeColor = Color.LightGray };
+            _sceneTab.Click += (s, e) => SetView(false);
+            _gameTab.Click += (s, e) => SetView(true);
+            setGameCam.Click += (s, e) => SetGameCameraFromView();
+            sceneHeader.Controls.Add(_sceneTab);
+            sceneHeader.Controls.Add(_gameTab);
+            sceneHeader.Controls.Add(setGameCam);
+            scenePanel.Controls.Add(sceneHeader);
             var settings = new GLControlSettings
             {
                 API = ContextAPI.OpenGL,
@@ -157,6 +170,24 @@ namespace AstraForge.Editor
         }
 
         // ------------------------------------------------------------------
+        // Scene / Game view switching (separate cameras, like Unity)
+        // ------------------------------------------------------------------
+        private void SetView(bool game)
+        {
+            _gameView = game;
+            if (game) _engine.UseGameCamera(); else _engine.UseEditorCamera();
+            _sceneTab.BackColor = game ? Color.FromArgb(30, 32, 42) : Color.FromArgb(50, 120, 200);
+            _gameTab.BackColor = game ? Color.FromArgb(50, 120, 200) : Color.FromArgb(30, 32, 42);
+            Log(game ? "View: Game (gameplay camera)" : "View: Scene (editor camera)");
+        }
+
+        private void SetGameCameraFromView()
+        {
+            _engine.CopyEditorToGame();
+            Log("Game camera set from current view.");
+        }
+
+        // ------------------------------------------------------------------
         // Menu / toolbar
         // ------------------------------------------------------------------
         private MenuStrip _menu;
@@ -211,8 +242,8 @@ namespace AstraForge.Editor
             var load = new ToolStripButton("Load Scene");
             var neu = new ToolStripButton("New Scene");
             var bench = new ToolStripButton("AAV Bench");
-            play.Click += (s, e) => { _playing = true; Log("Play mode ON."); };
-            stop.Click += (s, e) => { _playing = false; Log("Play mode OFF."); };
+            play.Click += (s, e) => { _prevViewBeforePlay = _gameView; SetView(true); _playing = true; Log("Play mode ON."); };
+            stop.Click += (s, e) => { _playing = false; SetView(_prevViewBeforePlay); Log("Play mode OFF."); };
             save.Click += (s, e) => SaveScene();
             load.Click += (s, e) => LoadScene();
             neu.Click += (s, e) => NewScene();
@@ -500,14 +531,17 @@ namespace AstraForge.Editor
 
         private void Gl_MouseDown(object sender, MouseEventArgs e)
         {
+            if (_gameView) return;
             if (e.Button == MouseButtons.Left) { _dragging = true; _lastX = e.X; _lastY = e.Y; _downX = e.X; _downY = e.Y; }
         }
         private void Gl_MouseMove(object sender, MouseEventArgs e)
         {
+            if (_gameView) return;
             if (_dragging) { int dx = e.X - _lastX, dy = e.Y - _lastY; _lastX = e.X; _lastY = e.Y; _engine.OnPointerDrag(dx, dy); }
         }
         private void Gl_MouseUp(object sender, MouseEventArgs e)
         {
+            if (_gameView) return;
             if (e.Button == MouseButtons.Left && _dragging)
             {
                 int dist = System.Math.Abs(e.X - _downX) + System.Math.Abs(e.Y - _downY);
@@ -521,6 +555,7 @@ namespace AstraForge.Editor
         }
         private void Gl_MouseWheel(object sender, MouseEventArgs e)
         {
+            if (_gameView) return;
             float factor = 1.0f - (e.Delta / 120.0f) * 0.1f;
             _engine.OnZoom(factor);
         }

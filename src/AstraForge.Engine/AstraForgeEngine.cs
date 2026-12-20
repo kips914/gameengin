@@ -48,7 +48,9 @@ namespace AstraForge.Engine
         public SimpleFlagTech microShadow = new SimpleFlagTech("microshadow", "MicroShadow™", "u_MicroShadowEnabled", true);
         public AavController aav = new AavController();
 
-        public Camera camera = new Camera();
+        public Camera editorCamera = new Camera();   // free orbit camera used by the Scene view
+        public Camera gameCamera = new Camera();     // gameplay camera used by the Game view
+        public Camera camera;                         // active camera (points to one of the above)
         public Entity3D floor;
         public Entity3D hero;
         public List<Entity3D> satellites = new List<Entity3D>();
@@ -86,6 +88,39 @@ namespace AstraForge.Engine
             techRegistry.Register(microShadow);
             _InitShowcaseScene();
             selected = hero;
+
+            // Initialise the gameplay camera to match the default editor view so the
+            // Game view shows something sensible before the user frames it.
+            gameCamera.fov = editorCamera.fov;
+            gameCamera.yaw = editorCamera.yaw;
+            gameCamera.pitch = editorCamera.pitch;
+            gameCamera.distance = editorCamera.distance;
+            gameCamera.target.CopyFrom(editorCamera.target);
+            camera = editorCamera;
+        }
+
+        /// <summary>Switch the active render camera between the editor (free orbit) and game cameras.</summary>
+        public void UseEditorCamera() { camera = editorCamera; }
+        public void UseGameCamera() { camera = gameCamera; }
+
+        /// <summary>Copy the current editor view into the gameplay camera (Unity "set game camera").</summary>
+        public void CopyEditorToGame()
+        {
+            gameCamera.fov = editorCamera.fov;
+            gameCamera.yaw = editorCamera.yaw;
+            gameCamera.pitch = editorCamera.pitch;
+            gameCamera.distance = editorCamera.distance;
+            gameCamera.target.CopyFrom(editorCamera.target);
+        }
+
+        /// <summary>Copy the gameplay camera back into the editor view.</summary>
+        public void CopyGameToEditor()
+        {
+            editorCamera.fov = gameCamera.fov;
+            editorCamera.yaw = gameCamera.yaw;
+            editorCamera.pitch = gameCamera.pitch;
+            editorCamera.distance = gameCamera.distance;
+            editorCamera.target.CopyFrom(gameCamera.target);
         }
 
         public void RegisterCustomTech(object plugin) => techRegistry.Register(plugin);
