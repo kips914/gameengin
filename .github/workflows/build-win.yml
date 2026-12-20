@@ -31,3 +31,7 @@ jobs:
         with:
           name: AstraForge-Editor-Windows
           path: publish/editor/AstraForge.Editor.exe
+
+      - name: Run unit tests (AAV components)
+        continue-on-error: true
+        run: dotnet test src/AstraForge.Tests/AstraForge.Tests.csproj -c Release --no-build -v minimal
