@@ -43,9 +43,17 @@ jobs:
           if (-not (Test-Path $iscc)) { $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source }
           if (-not $iscc) { Write-Output "::error::ISCC.exe not found after install"; exit 1 }
           Write-Host "Using ISCC: $iscc"
-          $out = & $iscc installer/AstraForgeEditor.iss 2>&1
+          $out = & $iscc installer/AstraForgeEditor.iss 2>&1 | Out-String
           $code = $LASTEXITCODE
-          ($out | Out-String) -split "`n" | ForEach-Object { $l = $_.Trim(); if ($l -ne '') { Write-Output "::error::$_" } }
+          $lines = $out -split "`n"
+          for ($i = 0; $i -lt $lines.Length; $i++) {
+            if ($lines[$i] -match 'Error on line') {
+              Write-Output "::error::$($lines[$i].Trim())"
+              if (($i + 1) -lt $lines.Length -and $lines[$i+1].Trim() -ne '') {
+                Write-Output "::error::$($lines[$i+1].Trim())"
+              }
+            }
+          }
           if ($code -ne 0) { exit $code }
 
       - name: Upload Editor (runnable self-contained build)
