@@ -26,11 +26,11 @@ jobs:
       - name: Publish self-contained Windows x64 EXE
         run: dotnet publish src/AstraForge.Editor/AstraForge.Editor.csproj -c Release -r win-x64 --self-contained -o publish/editor
 
-      - name: Upload Editor EXE
+      - name: Upload Editor (runnable self-contained build)
         uses: actions/upload-artifact@v4
         with:
           name: AstraForge-Editor-Windows
-          path: publish/editor/AstraForge.Editor.exe
+          path: publish/editor/**
 
       - name: Run unit tests (AAV components)
         continue-on-error: true
