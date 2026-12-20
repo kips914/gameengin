@@ -103,6 +103,19 @@ export class ScriptRuntime {
     this.behaviors = this.behaviors.filter((b) => !(b.entity && b.entity.id === entityId));
   }
 
+  /** Detach a single behaviour instance. */
+  remove(behavior) {
+    const i = this.behaviors.indexOf(behavior);
+    if (i < 0) return false;
+    this.behaviors.splice(i, 1);
+    if (behavior.entity && behavior.entity.behaviors) {
+      const j = behavior.entity.behaviors.indexOf(behavior);
+      if (j >= 0) behavior.entity.behaviors.splice(j, 1);
+    }
+    if (behavior.onDestroy) { try { behavior.onDestroy(this.engine, behavior._ctx); } catch (e) { this._err(e); } }
+    return true;
+  }
+
   /** Called by engine when entering play mode — restart all behaviours. */
   resetOnPlay() {
     for (const b of this.behaviors) {

@@ -29,6 +29,10 @@
       <button class="btn-accent" id="btnNewLevel" title="Новый пустой уровень">🆕 Новый</button>
       <button class="btn-outline" id="btnOpen" title="Открыть уровень (JSON)">📂 Открыть</button>
       <button class="btn-outline" id="btnSave" title="Сохранить уровень (JSON)">💾 Сохранить</button>
+      <button class="btn-outline" id="btnUndo" title="Отменить (Ctrl+Z)">↩ Отменить</button>
+      <button class="btn-outline" id="btnRedo" title="Повторить (Ctrl+Y)">↪ Повтор</button>
+      <button class="btn-emerald" id="btnPlay" title="Запустить игру (F5 / Ctrl+P)">▶ Play</button>
+      <button class="btn-outline" id="btnStopPlay" style="display:none;" title="Остановить игру (Esc / F5)">⏹ Stop</button>
       <button class="btn-accent" id="btnExportJson" title="Экспорт сцены в JSON">Экспорт JSON</button>
       <a class="btn-accent" href="../AstraForge3D-Engine.zip" download>Скачать Движок (.ZIP)</a>
       <a class="btn-emerald" href="../AstraForge3D-TestApp.apk" download>Скачать Тест (.APK)</a>
@@ -68,13 +72,20 @@
       <canvas id="glCanvas"></canvas>
 
       <div class="viewport-quickbar">
-        <button class="quick-pill primary" id="btnQuickCenter">🎯 Вернуть объект в середину</button>
+        <button class="quick-pill" id="btnQuickUndo" title="Отменить (Ctrl+Z)">↩</button>
+        <button class="quick-pill" id="btnQuickRedo" title="Повторить (Ctrl+Y)">↪</button>
+        <button class="quick-pill primary" id="btnQuickCenter">🎯 В середину</button>
         <button class="quick-pill" id="btnQuickWater">🌊 Вода 3D: ВЫКЛ</button>
         <button class="quick-pill" id="btnQuickGrab">🖐 Режим: Объект</button>
+        <button class="quick-pill play" id="btnQuickPlay">▶ Play</button>
+      </div>
+
+      <div class="play-badge" id="playBadge" style="display:none;">
+        ▶ РЕЖИМ ИГРЫ — WASD движение, мышь/стрелки — камера, Space — прыжок, Shift — бег. Esc — стоп
       </div>
 
       <div class="viewport-hint">
-        ЛКМ / 1 палец — крутить выбранный объект • ПКМ по объекту — меню • Колесо / 2 пальца — зум • Двойной клик — импульс
+        Клик по объекту — выбрать • ЛКМ / 1 палец — крутить выбранный объект • ПКМ — меню • Колесо — зум • Двойной клик — импульс • Del — удалить • Ctrl+Z/Y — отмена
       </div>
     </section>
 
@@ -83,6 +94,7 @@
       <div class="tabs">
         <button class="tab active" data-tab="tab-obj">Объект</button>
         <button class="tab" data-tab="tab-mat">Материал</button>
+        <button class="tab" data-tab="tab-scr">Скрипты</button>
         <button class="tab" data-tab="tab-map">Карта</button>
         <button class="tab" data-tab="tab-phy">Физика</button>
         <button class="tab" data-tab="tab-gfx">Графика</button>
@@ -157,6 +169,29 @@
           <strong id="valMetal">1.00</strong>
         </label>
         <input type="range" id="rngMetal" min="0" max="100" value="100" />
+
+        <label class="slider-label"><span>Цвет объекта (Albedo)</span></label>
+        <div class="color-row">
+          <input type="color" id="pickColor" value="#8899ff" />
+          <button class="chip" id="btnEmissiveToggle" style="flex:1;">💡 Свечение: ВЫКЛ</button>
+        </div>
+      </div>
+
+      <!-- TAB: SCRIPTS (behaviours) -->
+      <div class="panel" id="tab-scr">
+        <h3>Скрипты выбранного: <span id="scrSelName" class="sel-name">—</span></h3>
+        <p class="hint-text">Поведения в стиле MonoBehaviour. Работают в режиме ▶ Play. Сохраняются в JSON уровня.</p>
+        <div class="grid-btns" id="scriptAddGrid"></div>
+        <ul class="script-list" id="scriptList"></ul>
+        <div class="section-title">Свой скрипт (onStart / onUpdate)</div>
+        <textarea id="scriptCode" rows="7" spellcheck="false" placeholder="// Пример:
+// function(engine, self, dt) {
+//   self.rotateY(dt);
+// }"></textarea>
+        <div class="grid-btns">
+          <button class="chip primary" id="btnScriptApply">⚡ Применить к выбранному</button>
+          <button class="chip" id="btnScriptExample">📋 Пример</button>
+        </div>
       </div>
 
       <!-- TAB 3: GAME MAPS -->

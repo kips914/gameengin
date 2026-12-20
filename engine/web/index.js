@@ -114,8 +114,53 @@ export class AstraForgeEngine {
       lookDX: 0, lookDY: 0, wheelZoom: 0
     };
     this.scripts = new ScriptRuntime(this);
+    this.scriptRegistry = new Map();  // name -> factory (attachable via editor / level JSON)
     this.history = new HistoryStack(80);
     this.selectionOutline = true;     // highlight ring around selected entity
+
+    // Built-in starter behaviours (editable in the Scripts panel).
+    this.registerScript('Spin', () => ({
+      name: 'Spin',
+      speed: 1.6,
+      onUpdate(engine, self, dt) { self.rotateY(this.speed * dt); }
+    }));
+    this.registerScript('Float', () => ({
+      name: 'Float',
+      amp: 0.35,
+      freq: 1.4,
+      onStart(engine, self) { this.baseY = self.position.y; },
+      onUpdate(engine, self, dt) {
+        const t = engine.elapsedSec;
+        const y = this.baseY + Math.sin(t * this.freq) * this.amp;
+        self.setPosition(self.position.x, y, self.position.z);
+      }
+    }));
+    this.registerScript('Patrol', () => ({
+      name: 'Patrol',
+      radius: 2.0,
+      speed: 1.1,
+      onStart(engine, self) { this.cx = self.position.x; this.cz = self.position.z; this.a = 0; },
+      onUpdate(engine, self, dt) {
+        this.a += this.speed * dt;
+        self.setPosition(this.cx + Math.cos(this.a) * this.radius, self.position.y, this.cz + Math.sin(this.a) * this.radius);
+        self.lookAt({ x: this.cx + Math.cos(this.a + 0.3) * this.radius, z: this.cz + Math.sin(this.a + 0.3) * this.radius });
+      }
+    }));
+    this.registerScript('FollowHero', () => ({
+      name: 'FollowHero',
+      dist: 1.6,
+      speed: 2.6,
+      onUpdate(engine, self, dt) {
+        const h = engine.hero.position, p = self.position;
+        const dx = h.x - p.x, dz = h.z - p.z;
+        const d = Math.hypot(dx, dz);
+        if (d > this.dist) {
+          const k = Math.min(1, this.speed * dt);
+          self.setPosition(p.x + dx * k, p.y, p.z + dz * k);
+          self.lookAt(h);
+        }
+      }
+    }));
 
     this._initShowcaseScene();
     this.selected = this.hero;
@@ -148,12 +193,29 @@ export class AstraForgeEngine {
 
   // ===== v2.1 API =====
 
-  /** Attach a behaviour script to an entity (Unity-like AddComponent). */
-  attachScript(entityIdOrEntity, factory) {
+  /** Register a named behaviour factory usable from the editor & level JSON. */
+  registerScript(name, factory) {
+    this.scriptRegistry.set(name, factory);
+  }
+
+  listScripts() {
+    return [...this.scriptRegistry.keys()];
+  }
+
+  /** Attach a registered (or custom) script to an entity by id. */
+  attachScript(entityIdOrEntity, factoryOrName) {
     const e = typeof entityIdOrEntity === 'number'
       ? this.entities.find((x) => x.id === entityIdOrEntity)
       : entityIdOrEntity;
+    let factory = factoryOrName;
+    if (typeof factoryOrName === 'string') factory = this.scriptRegistry.get(factoryOrName);
+    if (!factory) return null;
     return this.scripts.add(e, factory);
+  }
+
+  /** Detach a behaviour instance from its entity. */
+  detachScript(behavior) {
+    return this.scripts.remove(behavior);
   }
 
   /** Play mode: snapshot edit-state, freeze kinematic sync of placed props, enable scripts+WASD. */
@@ -649,6 +711,15 @@ export class AstraForgeEngine {
     this.clearUserObjects();
     if (Array.isArray(data.objects)) for (const o of data.objects) this.addEntity(o);
     if (data.selectedId != null) this.selectEntity(data.selectedId);
+    // Re-attach registered behaviours saved on objects.
+    if (Array.isArray(data.objects)) {
+      for (const o of data.objects) {
+        if (!Array.isArray(o.scripts) || !o.scripts.length) continue;
+        const e = this.entities.find((x) => x.id === o.id);
+        if (!e) continue;
+        for (const sName of o.scripts) this.attachScript(e, sName);
+      }
+    }
     return data;
   }
 
