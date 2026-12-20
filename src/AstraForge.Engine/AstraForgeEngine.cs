@@ -8,6 +8,7 @@ using AstraForge.Engine.Scene;
 using AstraForge.Engine.Tech;
 using AstraForge.Engine.Tools;
 using AstraForge.Engine.World;
+using AstraForge.Engine.AAV;
 
 namespace AstraForge.Engine
 {
@@ -45,6 +46,7 @@ namespace AstraForge.Engine
         public HyperOptTech hyperOpt = new HyperOptTech();
         public SimpleFlagTech nanoGI = new SimpleFlagTech("nanogi", "NanoGI™", "u_NanoGIEnabled", true);
         public SimpleFlagTech microShadow = new SimpleFlagTech("microshadow", "MicroShadow™", "u_MicroShadowEnabled", true);
+        public AavController aav = new AavController();
 
         public Camera camera = new Camera();
         public Entity3D floor;
@@ -674,6 +676,16 @@ namespace AstraForge.Engine
                 nanoGI.enabled = true; microShadow.enabled = true;
                 forcedLodOffset = 0;
             }
+        }
+
+        /// <summary>
+        /// Build the AAV Benchmark scene (ТЗ §11): fine geometric details, thin/emissive lines,
+        /// moving objects, contrast edges, objects at varied distances and reflective surfaces.
+        /// Reconstruction / compare modes can be switched at runtime via <see cref="aav"/>.
+        /// </summary>
+        public void BuildAavBenchmarkScene()
+        {
+            AavBenchmark.Build(this);
         }
 
         public void OnPointerDrag(float dx, float dy)

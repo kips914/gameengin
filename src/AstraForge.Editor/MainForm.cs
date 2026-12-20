@@ -8,6 +8,7 @@ using OpenTK.Windowing.Common;
 using AstraForge.Engine;
 using AstraForge.Engine.Scene;
 using AstraForge.Engine.World;
+using AstraForge.Engine.AAV;
 using GlRenderer = AstraForge.Renderer.Renderer;
 
 namespace AstraForge.Editor
@@ -169,6 +170,41 @@ namespace AstraForge.Editor
             _microChk.CheckedChanged += (s, e) => _engine.microShadow.enabled = _microChk.Checked;
             panel.Controls.Add(_liteRayChk); panel.Controls.Add(_hyperChk);
             panel.Controls.Add(_nanoChk); panel.Controls.Add(_microChk);
+
+            // ---- AAV (Adaptive Vision) ----
+            panel.Controls.Add(SectionLabel("AAV (Adaptive Vision)"));
+            var aavEn = new CheckBox { Text = "AAV вкл.", Width = 276, Checked = _engine.aav.enabled };
+            aavEn.CheckedChanged += (s, e) => { if (aavEn.Checked) _engine.aav.Enable(); else _engine.aav.Disable(); };
+            panel.Controls.Add(aavEn);
+
+            var aavQual = new ComboBox { Width = 276, DropDownStyle = ComboBoxStyle.DropDownList };
+            aavQual.Items.AddRange(new[] { "performance", "balanced", "quality", "ultra" });
+            aavQual.SelectedIndex = 1;
+            aavQual.SelectedIndexChanged += (s, e) => _engine.aav.SetQuality((string)aavQual.SelectedItem);
+            panel.Controls.Add(aavQual);
+
+            var aavCmp = new ComboBox { Width = 276, DropDownStyle = ComboBoxStyle.DropDownList };
+            aavCmp.Items.AddRange(new[] { "none", "native", "hyperoptcas", "spatial", "temporal", "neural" });
+            aavCmp.SelectedIndex = 0;
+            aavCmp.SelectedIndexChanged += (s, e) =>
+            {
+                _engine.aav.compareMode = (AavCompareMode)Enum.Parse(typeof(AavCompareMode), (string)aavCmp.SelectedItem, true);
+            };
+            panel.Controls.Add(aavCmp);
+
+            var aavScale = new TrackBar { Width = 276, Minimum = 50, Maximum = 100, Value = 67 };
+            aavScale.ValueChanged += (s, e) => _engine.aav.SetRenderScale(aavScale.Value / 100f);
+            panel.Controls.Add(aavScale);
+
+            var aavSharp = new TrackBar { Width = 276, Minimum = 0, Maximum = 100, Value = 35 };
+            aavSharp.ValueChanged += (s, e) => _engine.aav.SetSharpness(aavSharp.Value / 100f);
+            panel.Controls.Add(aavSharp);
+
+            var aavNeural = new CheckBox { Text = "Нейро-режим (fallback)", Width = 276, Checked = _engine.aav.neuralEnabled };
+            aavNeural.CheckedChanged += (s, e) => { _engine.aav.neuralEnabled = aavNeural.Checked; };
+            panel.Controls.Add(aavNeural);
+
+            panel.Controls.Add(Btn("Сцена бенчмарка AAV", () => _engine.BuildAavBenchmarkScene()));
 
             panel.Controls.Add(SectionLabel("Графика (пресет)"));
             _presetCombo = new ComboBox { Width = 276, DropDownStyle = ComboBoxStyle.DropDownList };

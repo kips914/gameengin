@@ -8,6 +8,7 @@ using AstraForge.Engine.Tech;
 using AstraForge.Engine.Rendering;
 using AstraForge.Engine.Physics;
 using AstraForge.Engine.World;
+using AstraForge.Engine.AAV;
 
 namespace AstraForge.Renderer
 {
@@ -29,6 +30,11 @@ namespace AstraForge.Renderer
         // post FBO
         private int _sceneFbo = 0, _sceneColor = 0, _sceneDepth = 0, _fboW = 0, _fboH = 0;
 
+        // AAV (AstraForge Adaptive Vision)
+        private AavCore _aav;
+        private System.Diagnostics.Stopwatch _fpsSw = new System.Diagnostics.Stopwatch();
+        private float _fpsEMA = 60f;
+
         private GLProgram _sinkProg = null;
         private int _drawCalls = 0, _triangles = 0;
 
@@ -40,6 +46,8 @@ namespace AstraForge.Renderer
             _postProg = new GLProgram(Shaders.POST_VERT, Shaders.POST_FRAG);
             _wireProg = new GLProgram(Shaders.WIRE_VERT, Shaders.WIRE_FRAG);
             _emptyVao = GL.GenVertexArray();
+            _aav = new AavCore();
+            _fpsSw.Start();
         }
 
         public override void SetInt(string name, int value) { if (_sinkProg != null) _sinkProg.SetInt(name, value); }
@@ -96,7 +104,7 @@ namespace AstraForge.Renderer
             {
                 GL.DeleteFramebuffer(_sceneFbo);
                 GL.DeleteTexture(_sceneColor);
-                GL.DeleteRenderbuffer(_sceneDepth);
+                GL.DeleteTexture(_sceneDepth);
             }
             _fboW = w; _fboH = h;
             _sceneColor = GL.GenTexture();
@@ -107,14 +115,13 @@ namespace AstraForge.Renderer
             GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
             GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
 
-            _sceneDepth = GL.GenRenderbuffer();
-            GL.BindRenderbuffer(RenderbufferTarget.Renderbuffer, _sceneDepth);
-            GL.RenderbufferStorage(RenderbufferTarget.Renderbuffer, RenderbufferStorage.DepthComponent24, w, h);
+            // Shader-readable depth texture (AAV Temporal needs to sample depth for reprojection).
+            _sceneDepth = AavDepth.Create(w, h);
 
             _sceneFbo = GL.GenFramebuffer();
             GL.BindFramebuffer(FramebufferTarget.Framebuffer, _sceneFbo);
             GL.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, TextureTarget.Texture2D, _sceneColor, 0);
-            GL.FramebufferRenderbuffer(FramebufferTarget.Framebuffer, FramebufferAttachment.DepthAttachment, RenderbufferTarget.Renderbuffer, _sceneDepth);
+            AavDepth.Attach(_sceneFbo, _sceneDepth);
             GL.DrawBuffers(1, new[] { DrawBuffersEnum.ColorAttachment0 });
             var status = GL.CheckFramebufferStatus(FramebufferTarget.Framebuffer);
             if (status != FramebufferErrorCode.FramebufferComplete)
@@ -148,13 +155,27 @@ namespace AstraForge.Renderer
             EnsureMapMeshes(engine);
             EnsureWater();
 
-            float scale = engine.hyperOpt.GetEffectiveScale();
+            // FPS measurement (own clock; also fixes the editor FPS readout that was never updated).
+            float dt = 0f;
+            if (_fpsSw.IsRunning) { dt = (float)_fpsSw.Elapsed.TotalSeconds; _fpsSw.Restart(); }
+            if (dt > 0f && dt < 1.0f) _fpsEMA = _fpsEMA * 0.9f + (1.0f / dt) * 0.1f;
+            engine.profiler.fps = _fpsEMA;
+
+            // AAV active? (any compare mode except HyperOptCas drives the AAV pipeline)
+            var aav = engine.aav;
+            bool useAav = (aav.enabled || aav.compareMode != AavCompareMode.None)
+                          && aav.compareMode != AavCompareMode.HyperOptCas;
+
+            float scale = useAav ? aav.EffectiveRenderScale(_fpsEMA) : engine.hyperOpt.GetEffectiveScale();
             int tw = System.Math.Max(1, (int)MathF.Round(width * scale));
             int th = System.Math.Max(1, (int)MathF.Round(height * scale));
 
             EnsureTarget(tw, th);
+            if (useAav) _aav.OnResize(width, height);
 
             _drawCalls = 0; _triangles = 0;
+
+            if (useAav) _aav.BeginFrame(engine, width, height, _fpsEMA);
 
             // ---- Render scene into FBO ----
             GL.BindFramebuffer(FramebufferTarget.Framebuffer, _sceneFbo);
@@ -167,24 +188,39 @@ namespace AstraForge.Renderer
 
             RenderScene(engine, tw, th);
 
-            // ---- Post / CAS to screen ----
-            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
-            GL.Viewport(0, 0, width, height);
-            GL.Disable(EnableCap.DepthTest);
-            GL.Disable(EnableCap.Blend);
+            // ---- Post chain ----
+            if (useAav)
+            {
+                _aav.Composite(engine, _sceneColor, _sceneDepth, tw, th, width, height);
+            }
+            else
+            {
+                GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+                GL.Viewport(0, 0, width, height);
+                GL.Disable(EnableCap.DepthTest);
+                GL.Disable(EnableCap.Blend);
+                _postProg.Use();
+                _postProg.SetTexture("u_SceneTex", 0, _sceneColor);
+                _postProg.SetVec2("u_TexelSize", 1.0f / tw, 1.0f / th);
+                _postProg.SetFloat("u_Sharpness", engine.hyperOpt.casSharpness);
+                GL.BindVertexArray(_emptyVao);
+                GL.DrawArrays(PrimitiveType.Triangles, 0, 3);
+                _drawCalls++;
+            }
 
-            _postProg.Use();
-            _postProg.SetTexture("u_SceneTex", 0, _sceneColor);
-            _postProg.SetVec2("u_TexelSize", 1.0f / tw, 1.0f / th);
-            _postProg.SetFloat("u_Sharpness", engine.hyperOpt.casSharpness);
-            GL.BindVertexArray(_emptyVao);
-            GL.DrawArrays(PrimitiveType.Triangles, 0, 3);
-            _drawCalls++;
-
-            engine.profiler.drawCalls = _drawCalls;
+            int postDraws = useAav ? engine.aav.stats.drawCalls : 1;
+            engine.profiler.drawCalls = _drawCalls + postDraws;
             engine.profiler.triangles = _triangles;
             engine.profiler.fboW = tw;
             engine.profiler.fboH = th;
+        }
+
+        /// <summary>Recreate GL resources after a graphics context loss.</summary>
+        public void OnContextLost()
+        {
+            if (_aav != null) _aav.Dispose();
+            _aav = new AavCore();
+            _fpsSw.Restart();
         }
 
         private void RenderScene(AstraForgeEngine engine, int tw, int th)
