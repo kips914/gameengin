@@ -62,7 +62,7 @@ void main() {
   vec3 mn = min(recon, min(min(n, s), min(e, w)));
   vec3 mx = max(recon, max(max(n, s), max(e, w)));
   vec3 amp = clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0);
-  vec3 wgt = -mix(8.0, 2.0, amp) * clamp(u_Sharpness, 0.0, 1.0);
+  vec3 wgt = -mix(vec3(8.0), vec3(2.0), amp) * clamp(u_Sharpness, 0.0, 1.0);
   vec3 sharped = recon + (n + s + e + w) * wgt;
   sharped = sharped / (1.0 + 4.0 * wgt);
   sharped = clamp(sharped, mn, mx);             // never overshoot beyond local neighbourhood
@@ -152,7 +152,7 @@ void main() {
   vec3 mn = min(c, min(min(n, s), min(e, w)));
   vec3 mx = max(c, max(max(n, s), max(e, w)));
   vec3 amp = clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0);
-  vec3 wgt = -mix(8.0, 2.0, amp) * clamp(u_Sharpness, 0.0, 1.0);
+  vec3 wgt = -mix(vec3(8.0), vec3(2.0), amp) * clamp(u_Sharpness, 0.0, 1.0);
   vec3 r = c + (n + s + e + w) * wgt;
   r = r / (1.0 + 4.0 * wgt);
   r = clamp(r, mn, mx);
