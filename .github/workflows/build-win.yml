@@ -45,8 +45,7 @@ jobs:
           Write-Host "Using ISCC: $iscc"
           $out = & $iscc installer/AstraForgeEditor.iss 2>&1
           $code = $LASTEXITCODE
-          ($out | Out-String) | Write-Output
-          ($out | Out-String) -split "`n" | Where-Object { $_ -match 'error' } | ForEach-Object { Write-Output "::error::$_" }
+          ($out | Out-String) -split "`n" | ForEach-Object { $l = $_.Trim(); if ($l -ne '') { Write-Output "::error::$_" } }
           if ($code -ne 0) { exit $code }
 
       - name: Upload Editor (runnable self-contained build)
