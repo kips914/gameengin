@@ -46,8 +46,6 @@ PrivilegesRequired=lowest
 DirExistsWarning=no
 UninstallDisplayName={#MyAppName}
 CreateUninstallRegKey=yes
-; Show the "Repair / Modify / Remove" choices when re-run over an existing install.
-DisableMaintenancePage=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
