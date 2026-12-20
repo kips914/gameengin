@@ -125,7 +125,7 @@ namespace AstraForge.Renderer
             _fboW = w; _fboH = h;
             _sceneColor = GL.GenTexture();
             GL.BindTexture(TextureTarget.Texture2D, _sceneColor);
-            GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.Rgba8, w, h, 0, PixelFormat.Rgba, PixelType.UnsignedByte, IntPtr.Zero);
+            GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.Rgba8, w, h, 0, OpenTK.Graphics.OpenGL.PixelFormat.Rgba, PixelType.UnsignedByte, IntPtr.Zero);
             GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Linear);
             GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
             GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
@@ -524,7 +524,7 @@ namespace AstraForge.Renderer
 
             var bd = _labelBmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
             GL.BindTexture(TextureTarget.Texture2D, _labelTex);
-            GL.TexSubImage2D(TextureTarget.Texture2D, 0, 0, 0, w, h, System.Drawing.Imaging.PixelFormat.Bgra, PixelType.UnsignedByte, bd.Scan0);
+            GL.TexSubImage2D(TextureTarget.Texture2D, 0, 0, 0, w, h, OpenTK.Graphics.OpenGL.PixelFormat.Bgra, PixelType.UnsignedByte, bd.Scan0);
             _labelBmp.UnlockBits(bd);
 
             GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
@@ -550,7 +550,7 @@ namespace AstraForge.Renderer
                 _labelG = Graphics.FromImage(_labelBmp);
                 _labelG.TextRenderingHint = TextRenderingHint.AntiAlias;
                 GL.BindTexture(TextureTarget.Texture2D, _labelTex);
-                GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.Rgba8, w, h, 0, PixelFormat.Rgba, PixelType.UnsignedByte, IntPtr.Zero);
+                GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.Rgba8, w, h, 0, OpenTK.Graphics.OpenGL.PixelFormat.Rgba, PixelType.UnsignedByte, IntPtr.Zero);
                 GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Linear);
                 GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
                 GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
