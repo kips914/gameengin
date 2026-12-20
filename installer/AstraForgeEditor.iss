@@ -69,12 +69,12 @@ Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"; Tasks: start
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
 
 [Code]
-; ---------------------------------------------------------------------------
-; Post-install verification: make sure every file the manifest promises is
-; actually on disk and non-empty. If anything is missing we tell the user to
-; re-run the setup and choose "Repair" - Inno then restores it from the
-; embedded cabinet (the installer itself "pulls" the needed files).
-; ---------------------------------------------------------------------------
+{ ------------------------------------------------------------------------- }
+{ Post-install verification: make sure every file the manifest promises is  }
+{ actually on disk and non-empty. If anything is missing we tell the user   }
+{ to re-run the setup and choose "Repair" - Inno then restores it from the  }
+{ embedded cabinet (the installer itself "pulls" the needed files).         }
+{ ------------------------------------------------------------------------- }
 procedure VerifyInstall();
 var
   Lines: TArrayOfString;
@@ -83,17 +83,17 @@ var
   missing: Integer;
 begin
   if not LoadStringsFromFile(ExpandConstant('{app}\editor.manifest'), Lines) then
-    Exit;  // no manifest -> nothing to verify
+    Exit; { no manifest -> nothing to verify }
 
   missing := 0;
   for i := 0 to GetArrayLength(Lines) - 1 do
   begin
     rel := Trim(Lines[i]);
-    if (rel = '') or (CompareText(rel, 'editor.manifest') = 0) then
+    if (rel = '') or (rel = 'editor.manifest') then
       Continue;
 
     dest := ExpandConstant('{app}\') + rel;
-    if not FileExists(dest) or (FileSize(dest) <= 0) then
+    if (not FileExists(dest)) or (FileSize(dest) <= 0) then
       missing := missing + 1;
   end;
 
@@ -111,10 +111,10 @@ begin
     VerifyInstall();
 end;
 
-; ---------------------------------------------------------------------------
-; Web self-heal extension point (optional).
-; If WebSource is defined, a future revision can download the editor archive
-; from that URL and extract missing files instead of relying on Repair. The
-; Inno Download Plugin (idp) would be #included here. Left disabled by default
-; so the installer builds and runs fully offline.
-; ---------------------------------------------------------------------------
+{ ------------------------------------------------------------------------- }
+{ Web self-heal extension point (optional).                                 }
+{ If WebSource is defined, a future revision can download the editor        }
+{ archive from that URL and extract missing files instead of relying on     }
+{ Repair. The Inno Download Plugin (idp) would be #included here. Left      }
+{ disabled by default so the installer builds and runs fully offline.       }
+{ ------------------------------------------------------------------------- }
