@@ -35,12 +35,19 @@ jobs:
           Write-Host "Manifest entries: $((Get-Content installer/editor.manifest).Count)"
 
       - name: Install Inno Setup
-        run: |
-          choco install innosetup -y --no-progress
-          echo "C:\Program Files (x86)\Inno Setup 6" | Out-File -Append -FilePath $env:GITHUB_PATH
+        run: choco install innosetup -y --no-progress
 
       - name: Compile installer (setup.exe)
-        run: iscc installer/AstraForgeEditor.iss
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source }
+          if (-not $iscc) { Write-Output "::error::ISCC.exe not found after install"; exit 1 }
+          Write-Host "Using ISCC: $iscc"
+          $out = & $iscc installer/AstraForgeEditor.iss 2>&1
+          $code = $LASTEXITCODE
+          ($out | Out-String) | Write-Output
+          ($out | Out-String) -split "`n" | Where-Object { $_ -match 'error' } | ForEach-Object { Write-Output "::error::$_" }
+          if ($code -ne 0) { exit $code }
 
       - name: Upload Editor (runnable self-contained build)
         uses: actions/upload-artifact@v4
