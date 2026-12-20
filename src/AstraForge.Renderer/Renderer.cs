@@ -447,7 +447,7 @@ namespace AstraForge.Renderer
         private void EnsureGizmos()
         {
             if (_gridVao != 0) return;
-            const float EXT = 22f;
+            const int EXT = 22;
             const float Y = 0f;
             var v = new List<float>();
             void Line(float x1, float y1, float z1, float x2, float y2, float z2, float r, float g, float b)
@@ -522,9 +522,9 @@ namespace AstraForge.Renderer
                 _labelG.DrawString(name, _labelFont, brush, px, py);
             }
 
-            var bd = _labelBmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            var bd = _labelBmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
             GL.BindTexture(TextureTarget.Texture2D, _labelTex);
-            GL.TexSubImage2D(TextureTarget.Texture2D, 0, 0, 0, w, h, PixelFormat.Bgra, PixelType.UnsignedByte, bd.Scan0);
+            GL.TexSubImage2D(TextureTarget.Texture2D, 0, 0, 0, w, h, System.Drawing.Imaging.PixelFormat.Bgra, PixelType.UnsignedByte, bd.Scan0);
             _labelBmp.UnlockBits(bd);
 
             GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
@@ -546,7 +546,7 @@ namespace AstraForge.Renderer
             {
                 if (_labelBmp != null) { _labelG.Dispose(); _labelBmp.Dispose(); }
                 _labelW = w; _labelH = h;
-                _labelBmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+                _labelBmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
                 _labelG = Graphics.FromImage(_labelBmp);
                 _labelG.TextRenderingHint = TextRenderingHint.AntiAlias;
                 GL.BindTexture(TextureTarget.Texture2D, _labelTex);
