@@ -93,7 +93,7 @@ begin
       Continue;
 
     dest := ExpandConstant('{app}\') + rel;
-    if (not FileExists(dest)) or (FileSize(dest) <= 0) then
+    if not FileExists(dest) then
       missing := missing + 1;
   end;
 
