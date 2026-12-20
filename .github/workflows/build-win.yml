@@ -26,11 +26,33 @@ jobs:
       - name: Publish self-contained Windows x64 EXE
         run: dotnet publish src/AstraForge.Editor/AstraForge.Editor.csproj -c Release -r win-x64 --self-contained -o publish/editor
 
+      - name: Generate file manifest (for installer integrity check)
+        run: |
+          $base = (Resolve-Path publish/editor).Path.TrimEnd('\')
+          Get-ChildItem publish/editor -Recurse -File | ForEach-Object {
+            $_.FullName.Substring($base.Length + 1) -replace '/','\'
+          } | Out-File -Encoding ascii installer/editor.manifest
+          Write-Host "Manifest entries: $((Get-Content installer/editor.manifest).Count)"
+
+      - name: Install Inno Setup
+        run: |
+          choco install innosetup -y --no-progress
+          echo "C:\Program Files (x86)\Inno Setup 6" | Out-File -Append -FilePath $env:GITHUB_PATH
+
+      - name: Compile installer (setup.exe)
+        run: iscc installer/AstraForgeEditor.iss
+
       - name: Upload Editor (runnable self-contained build)
         uses: actions/upload-artifact@v4
         with:
           name: AstraForge-Editor-Windows
           path: publish/editor/**
+
+      - name: Upload Installer (setup.exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: AstraForge-Editor-Setup
+          path: installer/out/AstraForgeEditorSetup.exe
 
       - name: Run unit tests (AAV components)
         continue-on-error: true
