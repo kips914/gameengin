@@ -571,5 +571,48 @@ out vec4 fragColor;
 void main() {
   fragColor = vec4(u_WireColor, 0.65);
 }";
+
+        // Ground grid + XYZ axes (vertex-coloured lines, distance-faded).
+        public const string GRID_VERT = @"#version 330 core
+layout(location = 0) in vec3 a_Position;
+layout(location = 1) in vec3 a_Color;
+uniform mat4 u_MVP;
+out vec3 v_Color;
+out vec3 v_World;
+void main() {
+  v_Color = a_Color;
+  v_World = a_Position;
+  gl_Position = u_MVP * vec4(a_Position, 1.0);
+}";
+
+        public const string GRID_FRAG = @"#version 330 core
+in vec3 v_Color;
+in vec3 v_World;
+uniform vec3 u_CamPos;
+uniform float u_Opacity;
+out vec4 fragColor;
+void main() {
+  float d = distance(v_World, u_CamPos);
+  float f = clamp(1.0 - d / 42.0, 0.12, 1.0);
+  fragColor = vec4(v_Color, u_Opacity * f);
+}";
+
+        // Screen-space label overlay (fullscreen triangle sampling a GDI texture).
+        public const string LABEL_VERT = @"#version 330 core
+out vec2 v_UV;
+void main() {
+  vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);
+  v_UV = pos * 0.5 + 0.5;
+  gl_Position = vec4(pos, 0.0, 1.0);
+}";
+
+        public const string LABEL_FRAG = @"#version 330 core
+in vec2 v_UV;
+uniform sampler2D u_LabelTex;
+out vec4 fragColor;
+void main() {
+  vec4 c = texture(u_LabelTex, vec2(v_UV.x, 1.0 - v_UV.y));
+  fragColor = c;
+}";
     }
 }

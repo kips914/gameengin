@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Drawing.Text;
 using OpenTK.Graphics.OpenGL;
 using AstraForge.Engine;
 using AstraForge.Engine.Math;
@@ -16,6 +19,16 @@ namespace AstraForge.Renderer
     public class Renderer : GlUniformSink
     {
         private GLProgram _skyProg, _pbrProg, _waterProg, _postProg, _wireProg;
+        private GLProgram _gridProg, _labelProg;
+
+        // ground grid + axes line mesh
+        private int _gridVao = 0, _gridVbo = 0, _gridVertCount = 0;
+
+        // object-name label overlay (GDI bitmap -> GL texture)
+        private int _labelTex = 0, _labelW = 0, _labelH = 0;
+        private Bitmap _labelBmp = null;
+        private Graphics _labelG = null;
+        private Font _labelFont = null;
         private int _emptyVao;
         private GLMesh _waterMesh;
         private Dictionary<int, GLMesh> _meshCache = new Dictionary<int, GLMesh>();
@@ -45,7 +58,10 @@ namespace AstraForge.Renderer
             _waterProg = new GLProgram(Shaders.WATER_VERT, Shaders.WATER_FRAG);
             _postProg = new GLProgram(Shaders.POST_VERT, Shaders.POST_FRAG);
             _wireProg = new GLProgram(Shaders.WIRE_VERT, Shaders.WIRE_FRAG);
+            _gridProg = new GLProgram(Shaders.GRID_VERT, Shaders.GRID_FRAG);
+            _labelProg = new GLProgram(Shaders.LABEL_VERT, Shaders.LABEL_FRAG);
             _emptyVao = GL.GenVertexArray();
+            _labelFont = new Font("Arial", 11f, FontStyle.Regular);
             _aav = new AavCore();
             _fpsSw.Start();
         }
@@ -213,6 +229,9 @@ namespace AstraForge.Renderer
             engine.profiler.triangles = _triangles;
             engine.profiler.fboW = tw;
             engine.profiler.fboH = th;
+
+            // Object-name labels drawn on top of the final image (screen space).
+            RenderLabels(engine, width, height);
         }
 
         /// <summary>Recreate GL resources after a graphics context loss.</summary>
@@ -294,6 +313,10 @@ namespace AstraForge.Renderer
 
             // Wire overlay for selected
             RenderWire(engine, proj, view);
+
+            // Ground grid + XYZ axes (drawn last so it reads on top of the floor but is
+            // still occluded by objects in front of it).
+            RenderGizmos(engine, vp);
         }
 
         private void DrawEntity(AstraForgeEngine engine, Entity3D e, int entityId, Mat4 proj, Mat4 view)
@@ -397,6 +420,142 @@ namespace AstraForge.Renderer
             _drawCalls++;
             // restore triangle IBO for next time this VAO is bound
             GL.BindBuffer(BufferTarget.ElementArrayBuffer, mesh.Ibo);
+        }
+
+        // ------------------------------------------------------------------
+        // Ground grid + XYZ axes
+        // ------------------------------------------------------------------
+        private void RenderGizmos(AstraForgeEngine engine, Mat4 vp)
+        {
+            EnsureGizmos();
+            var cam = engine.camera;
+            _gridProg.Use();
+            _gridProg.SetMatrix4("u_MVP", vp.m);
+            _gridProg.SetVec3("u_CamPos", cam.position.x, cam.position.y, cam.position.z);
+            _gridProg.SetFloat("u_Opacity", 0.5f);
+            GL.BindVertexArray(_gridVao);
+            GL.Enable(EnableCap.Blend);
+            GL.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
+            GL.DepthMask(false);
+            GL.DrawArrays(PrimitiveType.Lines, 0, _gridVertCount);
+            _drawCalls++;
+            GL.DepthMask(true);
+            GL.Disable(EnableCap.Blend);
+            GL.BindVertexArray(0);
+        }
+
+        private void EnsureGizmos()
+        {
+            if (_gridVao != 0) return;
+            const float EXT = 22f;
+            const float Y = 0f;
+            var v = new List<float>();
+            void Line(float x1, float y1, float z1, float x2, float y2, float z2, float r, float g, float b)
+            {
+                v.Add(x1); v.Add(y1); v.Add(z1); v.Add(r); v.Add(g); v.Add(b);
+                v.Add(x2); v.Add(y2); v.Add(z2); v.Add(r); v.Add(g); v.Add(b);
+            }
+            for (int i = -EXT; i <= EXT; i++)
+            {
+                bool major = (i % 5 == 0);
+                float r = major ? 0.55f : 0.30f, g = major ? 0.62f : 0.34f, b = major ? 0.78f : 0.42f;
+                Line(-EXT, Y, i, EXT, Y, i, r, g, b);
+                Line(i, Y, -EXT, i, Y, EXT, r, g, b);
+            }
+            // XYZ axes from origin
+            Line(0, Y, 0, EXT, Y, 0, 0.90f, 0.25f, 0.25f);      // X - red
+            Line(0, Y, 0, 0, Y, EXT, 0.30f, 0.55f, 0.95f);      // Z - blue
+            Line(0, Y, 0, 0, Y + EXT, 0, 0.35f, 0.85f, 0.35f);  // Y - green
+            _gridVertCount = v.Count / 6;
+
+            _gridVao = GL.GenVertexArray();
+            _gridVbo = GL.GenBuffer();
+            GL.BindVertexArray(_gridVao);
+            GL.BindBuffer(BufferTarget.ArrayBuffer, _gridVbo);
+            GL.BufferData(BufferTarget.ArrayBuffer, v.Count * 4, v.ToArray(), BufferUsageHint.StaticDraw);
+            GL.EnableVertexAttribArray(0);
+            GL.VertexAttribPointer(0, 3, VertexAttribPointerType.Float, false, 24, 0);
+            GL.EnableVertexAttribArray(1);
+            GL.VertexAttribPointer(1, 3, VertexAttribPointerType.Float, false, 24, 12);
+            GL.BindVertexArray(0);
+        }
+
+        // ------------------------------------------------------------------
+        // Object-name labels (screen-space GDI overlay)
+        // ------------------------------------------------------------------
+        private void RenderLabels(AstraForgeEngine engine, int w, int h)
+        {
+            if (_labelFont == null || w < 2 || h < 2) return;
+            var vp = Vp(engine.camera.proj, engine.camera.view);
+            EnsureLabelResources(w, h);
+
+            _labelG.Clear(Color.Transparent);
+            using var shadow = new SolidBrush(Color.FromArgb(170, 0, 0, 0));
+            using var white = new SolidBrush(Color.White);
+            using var selBrush = new SolidBrush(Color.FromArgb(255, 255, 214, 80));
+
+            var list = new List<Entity3D>(engine.entities.Count + 8);
+            if (engine.hero != null && engine.hero.visible) list.Add(engine.hero);
+            foreach (var e in engine.entities) if (e.visible && e != engine.floor) list.Add(e);
+            foreach (var s in engine.satellites) if (s.visible) list.Add(s);
+
+            float[] m = vp.m;
+            foreach (var e in list)
+            {
+                float maxS = Math.Max(e.scale.x, Math.Max(e.scale.y, e.scale.z));
+                float oy = maxS * 0.5f + 0.6f;
+                float wx = e.position.x, wy = e.position.y + oy, wz = e.position.z;
+                float cw = m[3] * wx + m[7] * wy + m[11] * wz + m[15];
+                if (cw <= 0.001f) continue;
+                float cx = m[0] * wx + m[4] * wy + m[8] * wz + m[12];
+                float cy = m[1] * wx + m[5] * wy + m[9] * wz + m[13];
+                float ndcx = cx / cw, ndcy = cy / cw;
+                if (ndcx < -1.1f || ndcx > 1.1f || ndcy < -1.1f || ndcy > 1.1f) continue;
+                int sx = (int)((ndcx * 0.5f + 0.5f) * w);
+                int sy = (int)((1.0f - (ndcy * 0.5f + 0.5f)) * h);
+                string name = string.IsNullOrEmpty(e.name) ? ("#" + e.id) : e.name;
+                var size = _labelG.MeasureString(name, _labelFont);
+                int px = sx - (int)(size.Width / 2);
+                int py = sy - (int)(size.Height / 2);
+                var brush = (e == engine.selected) ? selBrush : white;
+                _labelG.DrawString(name, _labelFont, shadow, px + 1, py + 1);
+                _labelG.DrawString(name, _labelFont, brush, px, py);
+            }
+
+            var bd = _labelBmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            GL.BindTexture(TextureTarget.Texture2D, _labelTex);
+            GL.TexSubImage2D(TextureTarget.Texture2D, 0, 0, 0, w, h, PixelFormat.Bgra, PixelType.UnsignedByte, bd.Scan0);
+            _labelBmp.UnlockBits(bd);
+
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+            GL.Viewport(0, 0, w, h);
+            GL.Disable(EnableCap.DepthTest);
+            GL.Enable(EnableCap.Blend);
+            GL.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
+            _labelProg.Use();
+            _labelProg.SetTexture("u_LabelTex", 0, _labelTex);
+            GL.BindVertexArray(_emptyVao);
+            GL.DrawArrays(PrimitiveType.Triangles, 0, 3);
+            GL.Disable(EnableCap.Blend);
+        }
+
+        private void EnsureLabelResources(int w, int h)
+        {
+            if (_labelTex == 0) _labelTex = GL.GenTexture();
+            if (_labelBmp == null || _labelW != w || _labelH != h)
+            {
+                if (_labelBmp != null) { _labelG.Dispose(); _labelBmp.Dispose(); }
+                _labelW = w; _labelH = h;
+                _labelBmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+                _labelG = Graphics.FromImage(_labelBmp);
+                _labelG.TextRenderingHint = TextRenderingHint.AntiAlias;
+                GL.BindTexture(TextureTarget.Texture2D, _labelTex);
+                GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.Rgba8, w, h, 0, PixelFormat.Rgba, PixelType.UnsignedByte, IntPtr.Zero);
+                GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Linear);
+                GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
+                GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
+                GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
+            }
         }
     }
 }
