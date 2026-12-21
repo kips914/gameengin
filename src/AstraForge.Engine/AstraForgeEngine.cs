@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Text.Json;
 using AstraForge.Engine.Math;
 using AstraForge.Engine.ObjectModel;
-using Scene = AstraForge.Engine.ObjectModel.Scene;
 using AstraForge.Engine.Physics;
 using AstraForge.Engine.Rendering;
 using AstraForge.Engine.Scene;
@@ -60,7 +59,7 @@ namespace AstraForge.Engine
         public SpringJoint heroSpring;
 
         // New Unity-style object model (Slice 1-6). The renderer + editor operate on this.
-        public Scene scene = new Scene();
+        public AstraForge.Engine.ObjectModel.Scene scene = new AstraForge.Engine.ObjectModel.Scene();
         public GameObject selectedGO = null;
 
         public float currentWeightKg = 2.5f;
@@ -110,7 +109,7 @@ namespace AstraForge.Engine
         /// <summary>Populate the new GameObject/Component scene with a small demo (floor, hero, primitives, main camera).</summary>
         private void BuildComponentShowcase()
         {
-            if (scene == null) scene = new Scene();
+            if (scene == null) scene = new AstraForge.Engine.ObjectModel.Scene();
 
             var floor = new GameObject("Floor");
             floor.transform.localPosition = new Vec3(0, 0, 0);
@@ -147,7 +146,7 @@ namespace AstraForge.Engine
 
         public string SerializeScene()
         {
-            if (scene == null) scene = new Scene();
+            if (scene == null) scene = new AstraForge.Engine.ObjectModel.Scene();
             return SceneSerializer.Serialize(scene);
         }
 
