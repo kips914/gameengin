@@ -20,17 +20,25 @@ namespace AstraForge.Editor
 {
     /// <summary>
     /// Unity-like level/game editor. Launched from the Hub for a specific project.
-    /// Layout: menu + toolbar on top, Hierarchy | Scene+Inspector in the middle,
-    /// Project browser + Console at the bottom, status strip.
-    ///
-    /// The editor drives the new GameObject/Component data model (Slice 1-6): the
-    /// Hierarchy is a tree of GameObjects, the Inspector is reflective (it enumerates
-    /// each component's fields and generates controls), and Scene-view selection is a
-    /// raycast against the GameObjects. The renderer already knows how to draw the
-    /// GameObject scene; the legacy Entity3D path remains for the AAV benchmark demo.
+    /// Drives the new GameObject/Component data model: the Hierarchy is a tree of
+    /// GameObjects (with type icons, context menu, inline rename, keyboard shortcuts),
+    /// the Inspector is reflective, and Scene-view selection is a raycast.
+    /// The look is a cohesive dark theme (see Theme) with flat accent controls.
     /// </summary>
     public class MainForm : Form
     {
+        // ---- theme ----
+        private static readonly Color BG_APP = Color.FromArgb(24, 26, 32);
+        private static readonly Color BG_PANEL = Color.FromArgb(32, 34, 42);
+        private static readonly Color BG_PANEL2 = Color.FromArgb(40, 42, 52);
+        private static readonly Color BG_HEADER = Color.FromArgb(26, 28, 36);
+        private static readonly Color ACCENT = Color.FromArgb(56, 135, 222);
+        private static readonly Color ACCENT_GAME = Color.FromArgb(98, 200, 140);
+        private static readonly Color TEXT = Color.FromArgb(214, 216, 224);
+        private static readonly Color TEXT_DIM = Color.FromArgb(140, 144, 156);
+        private static readonly Color BORDER = Color.FromArgb(48, 50, 60);
+        private static readonly Color HL = Color.FromArgb(120, 200, 255);
+
         private readonly EditorProject _project;
         private AstraForgeEngine _engine;
         private GlRenderer _renderer;
@@ -43,58 +51,96 @@ namespace AstraForge.Editor
         private bool _suppress = false;
         private bool _gameView = false;
         private bool _prevViewBeforePlay = false;
+        private bool _allowRename = false;
         private Button _sceneTab, _gameTab;
+        private ToolTip _tip = new ToolTip();
 
         private static readonly string[] SHAPES = { "Cube", "Sphere", "Cylinder", "Torus", "Capsule", "Cone", "Plane" };
         private static readonly float DEG = (float)Math.PI / 180f;
 
         // panels / lists
         private TreeView _hierTree;
+        private ImageList _icons;
         private ListBox _assets;
         private TextBox _console;
         private ToolStripStatusLabel _statusLbl;
         private FlowLayoutPanel _inspHost;
+        private ContextMenuStrip _hierMenu;
 
         public MainForm(EditorProject project)
         {
             _project = project;
             Text = "AstraForge Editor — " + (project?.Name ?? "Untitled");
             Width = 1366; Height = 800;
-            BackColor = Color.FromArgb(28, 30, 38);
-            ForeColor = Color.White;
+            BackColor = BG_APP;
+            ForeColor = TEXT;
             Font = new Font("Segoe UI", 9.5f);
+            KeyPreview = true;
 
             _engine = new AstraForgeEngine();
             if (project != null) ApplyProjectSettings();
 
+            BuildIcons();
             BuildMenu();
             BuildToolStrip();
 
             // ---- layout: hierarchy | scene+inspector / project+console ----
-            var hSplit = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterDistance = 560 };
-            var topV = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterDistance = 250 };
-            var rightV = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterDistance = 820 };
-            var botV = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterDistance = 720 };
+            var hSplit = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterDistance = 560, BackColor = BORDER };
+            var topV = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterDistance = 260, BackColor = BORDER };
+            var rightV = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterDistance = 820, BackColor = BORDER };
+            var botV = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterDistance = 720, BackColor = BORDER };
 
             // Hierarchy (tree of GameObjects)
-            var hierPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(36, 38, 48) };
-            hierPanel.Controls.Add(new Label { Text = "Hierarchy", Dock = DockStyle.Top, Height = 22, ForeColor = Color.FromArgb(120, 200, 255), BackColor = Color.FromArgb(30, 32, 42), Padding = new Padding(6, 3, 0, 0) });
-            _hierTree = new TreeView { Dock = DockStyle.Fill, BackColor = Color.FromArgb(40, 42, 52), ForeColor = Color.White, BorderStyle = BorderStyle.None, HideSelection = false };
+            var hierPanel = new Panel { Dock = DockStyle.Fill, BackColor = BG_PANEL };
+            hierPanel.Controls.Add(Header("Hierarchy", true));
+            _hierTree = new TreeView
+            {
+                Dock = DockStyle.Fill,
+                BackColor = BG_PANEL2,
+                ForeColor = TEXT,
+                BorderStyle = BorderStyle.None,
+                HideSelection = false,
+                LabelEdit = true,
+                ImageList = _icons,
+                Indent = 16,
+                ShowLines = true,
+                ShowPlusMinus = true,
+                Margin = new Padding(0, 24, 0, 0)
+            };
             _hierTree.AfterSelect += (s, e) => OnHierarchySelect();
+            _hierTree.NodeMouseDoubleClick += (s, e) =>
+            {
+                if (e.Node?.Tag is GameObject go) { _engine.selectedGO = go; FrameSelected(); }
+            };
+            _hierTree.BeforeLabelEdit += (s, e) => { if (!_allowRename) e.CancelEdit = true; };
+            _hierTree.AfterLabelEdit += (s, e) =>
+            {
+                _allowRename = false;
+                if (e.Node?.Tag is GameObject go && !string.IsNullOrWhiteSpace(e.Label)) go.name = e.Label;
+                else e.CancelEdit = true;
+            };
+            BuildHierMenu();
+            _hierTree.ContextMenuStrip = _hierMenu;
             hierPanel.Controls.Add(_hierTree);
 
             // Scene / Game viewport
             var scenePanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.Black };
-            var sceneHeader = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 30, BackColor = Color.FromArgb(30, 32, 42), FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(4, 2, 0, 2) };
-            _sceneTab = new Button { Text = "Scene", Width = 84, Height = 24, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(50, 120, 200), ForeColor = Color.White };
-            _gameTab = new Button { Text = "Game", Width = 84, Height = 24, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(30, 32, 42), ForeColor = Color.White };
-            var setGameCam = new Button { Text = "Set Game Cam", Width = 120, Height = 24, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(40, 44, 56), ForeColor = Color.LightGray };
+            var sceneHeader = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 32, BackColor = BG_HEADER, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(6, 3, 0, 3) };
+            _sceneTab = new Button { Text = "Scene", Width = 84, Height = 26, FlatStyle = FlatStyle.Flat };
+            _gameTab = new Button { Text = "Game", Width = 84, Height = 26, FlatStyle = FlatStyle.Flat };
+            var setGameCam = new Button { Text = "Set Game Cam", Width = 116, Height = 26, FlatStyle = FlatStyle.Flat };
+            var frameBtn = new Button { Text = "Frame", Width = 78, Height = 26, FlatStyle = FlatStyle.Flat };
+            var resetBtn = new Button { Text = "Reset View", Width = 96, Height = 26, FlatStyle = FlatStyle.Flat };
+            StyleButton(_sceneTab, ACCENT); StyleButton(_gameTab, BORDER); StyleButton(setGameCam, BG_PANEL2); StyleButton(frameBtn, BG_PANEL2); StyleButton(resetBtn, BG_PANEL2);
+            _tip.SetToolTip(frameBtn, "Frame the selected object (F)");
+            _tip.SetToolTip(resetBtn, "Reset the scene camera to default");
+            _tip.SetToolTip(setGameCam, "Copy the editor view into the game camera");
             _sceneTab.Click += (s, e) => SetView(false);
             _gameTab.Click += (s, e) => SetView(true);
             setGameCam.Click += (s, e) => SetGameCameraFromView();
-            sceneHeader.Controls.Add(_sceneTab);
-            sceneHeader.Controls.Add(_gameTab);
-            sceneHeader.Controls.Add(setGameCam);
+            frameBtn.Click += (s, e) => FrameSelected();
+            resetBtn.Click += (s, e) => ResetView();
+            sceneHeader.Controls.AddRange(new Control[] { _sceneTab, _gameTab, setGameCam, frameBtn, resetBtn });
             scenePanel.Controls.Add(sceneHeader);
             var settings = new GLControlSettings
             {
@@ -113,21 +159,21 @@ namespace AstraForge.Editor
             scenePanel.Controls.Add(_gl);
 
             // Inspector
-            var inspPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(36, 38, 48), AutoScroll = true };
-            inspPanel.Controls.Add(new Label { Text = "Inspector", Dock = DockStyle.Top, Height = 22, ForeColor = Color.FromArgb(120, 200, 255), BackColor = Color.FromArgb(30, 32, 42), Padding = new Padding(6, 3, 0, 0) });
+            var inspPanel = new Panel { Dock = DockStyle.Fill, BackColor = BG_PANEL, AutoScroll = true };
+            inspPanel.Controls.Add(Header("Inspector", false));
             BuildInspector(inspPanel);
 
             // Project browser
-            var projPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(36, 38, 48) };
-            projPanel.Controls.Add(new Label { Text = "Project" + (project != null ? "  (" + project.Name + ")" : ""), Dock = DockStyle.Top, Height = 22, ForeColor = Color.FromArgb(120, 200, 255), BackColor = Color.FromArgb(30, 32, 42), Padding = new Padding(6, 3, 0, 0) });
-            _assets = new ListBox { Dock = DockStyle.Fill, BackColor = Color.FromArgb(40, 42, 52), ForeColor = Color.White, BorderStyle = BorderStyle.None };
+            var projPanel = new Panel { Dock = DockStyle.Fill, BackColor = BG_PANEL };
+            projPanel.Controls.Add(Header("Project" + (project != null ? "  (" + project.Name + ")" : ""), false));
+            _assets = new ListBox { Dock = DockStyle.Fill, BackColor = BG_PANEL2, ForeColor = TEXT, BorderStyle = BorderStyle.None, Margin = new Padding(0, 24, 0, 0) };
             _assets.DoubleClick += (s, e) => OnAssetOpen();
             projPanel.Controls.Add(_assets);
 
             // Console
-            var conPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(30, 32, 42) };
-            conPanel.Controls.Add(new Label { Text = "Console", Dock = DockStyle.Top, Height = 22, ForeColor = Color.FromArgb(120, 200, 255), BackColor = Color.FromArgb(30, 32, 42), Padding = new Padding(6, 3, 0, 0) });
-            _console = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, BackColor = Color.FromArgb(20, 22, 28), ForeColor = Color.LightGray, ScrollBars = ScrollBars.Vertical, Font = new Font("Consolas", 9) };
+            var conPanel = new Panel { Dock = DockStyle.Fill, BackColor = BG_PANEL };
+            conPanel.Controls.Add(Header("Console", false));
+            _console = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, BackColor = Color.FromArgb(18, 20, 26), ForeColor = Color.LightGray, ScrollBars = ScrollBars.Vertical, Font = new Font("Consolas", 9), Margin = new Padding(0, 24, 0, 0) };
             conPanel.Controls.Add(_console);
 
             rightV.Panel1.Controls.Add(scenePanel);
@@ -145,6 +191,8 @@ namespace AstraForge.Editor
             Controls.Add(hSplit);
             Controls.Add(_statusStrip);
 
+            KeyDown += MainForm_KeyDown;
+
             Load += (s, e) =>
             {
                 _gl.MakeCurrent();
@@ -157,8 +205,66 @@ namespace AstraForge.Editor
                 RefreshHierarchyTree();
                 RefreshAssets();
                 RefreshInspector();
-                Log("Editor ready. Scene model: GameObject/Component.");
+                Log("Editor ready. Scene model: GameObject / Component.");
             };
+        }
+
+        // ------------------------------------------------------------------
+        // Theme helpers
+        // ------------------------------------------------------------------
+        private Label Header(string text, bool isTree)
+        {
+            var h = new Label
+            {
+                Text = text,
+                Dock = DockStyle.Top,
+                Height = 24,
+                ForeColor = HL,
+                BackColor = BG_HEADER,
+                Padding = new Padding(8, 4, 0, 0),
+                Font = new Font("Segoe UI", 9, FontStyle.Bold)
+            };
+            h.BorderStyle = BorderStyle.None;
+            return h;
+        }
+
+        private void StyleButton(Button b, Color baseColor)
+        {
+            b.FlatStyle = FlatStyle.Flat;
+            b.BackColor = baseColor;
+            b.ForeColor = Color.White;
+            b.FlatAppearance.BorderSize = 0;
+            b.Cursor = Cursors.Hand;
+        }
+
+        private void BuildIcons()
+        {
+            _icons = new ImageList { ColorDepth = ColorDepth.Depth32Bit, ImageSize = new Size(16, 16) };
+            _icons.Images.Add("go", MakeIcon(Color.FromArgb(150, 152, 162)));
+            _icons.Images.Add("mesh", MakeIcon(Color.FromArgb(90, 160, 230)));
+            _icons.Images.Add("cam", MakeIcon(Color.FromArgb(120, 200, 140)));
+        }
+
+        private Bitmap MakeIcon(Color c)
+        {
+            var b = new Bitmap(16, 16);
+            using var g = Graphics.FromImage(b);
+            using var br = new SolidBrush(c);
+            using var pen = new Pen(Color.FromArgb(20, 20, 24));
+            g.FillRectangle(br, 2, 2, 12, 12);
+            g.DrawRectangle(pen, 2, 2, 12, 12);
+            return b;
+        }
+
+        private void BuildHierMenu()
+        {
+            _hierMenu = new ContextMenuStrip { BackColor = BG_PANEL2, ForeColor = TEXT };
+            var rename = new ToolStripMenuItem("Rename", null, (s, e) => BeginRename());
+            var dup = new ToolStripMenuItem("Duplicate", null, (s, e) => DuplicateSelected());
+            var add = new ToolStripMenuItem("Add Child (Empty)", null, (s, e) => AddChild());
+            var frame = new ToolStripMenuItem("Frame Selected", null, (s, e) => FrameSelected());
+            var del = new ToolStripMenuItem("Delete", null, (s, e) => DeleteSelected());
+            _hierMenu.Items.AddRange(new ToolStripItem[] { rename, dup, add, frame, new ToolStripSeparator(), del });
         }
 
         // ------------------------------------------------------------------
@@ -175,14 +281,14 @@ namespace AstraForge.Editor
         }
 
         // ------------------------------------------------------------------
-        // Scene / Game view switching (separate cameras, like Unity)
+        // Scene / Game view switching
         // ------------------------------------------------------------------
         private void SetView(bool game)
         {
             _gameView = game;
             if (game) _engine.UseGameCamera(); else _engine.UseEditorCamera();
-            _sceneTab.BackColor = game ? Color.FromArgb(30, 32, 42) : Color.FromArgb(50, 120, 200);
-            _gameTab.BackColor = game ? Color.FromArgb(50, 120, 200) : Color.FromArgb(30, 32, 42);
+            StyleButton(_sceneTab, game ? BORDER : ACCENT);
+            StyleButton(_gameTab, game ? ACCENT_GAME : BORDER);
             Log(game ? "View: Game (gameplay camera)" : "View: Scene (editor camera)");
         }
 
@@ -190,6 +296,30 @@ namespace AstraForge.Editor
         {
             _engine.CopyEditorToGame();
             Log("Game camera set from current view.");
+        }
+
+        private void FrameSelected()
+        {
+            if (_gameView) return;
+            var go = _engine.selectedGO;
+            if (go == null) return;
+            var wp = go.transform.GetWorldPosition();
+            _engine.editorCamera.target.CopyFrom(wp);
+            _engine.editorCamera.distance = Math.Max(1.5f, _engine.editorCamera.distance * 0.85f);
+            _engine.UpdateCameraMatrices(_gl.ClientSize.Width, _gl.ClientSize.Height);
+            _gl.Invalidate();
+            Log("Framed " + go.name);
+        }
+
+        private void ResetView()
+        {
+            if (_gameView) return;
+            var c = _engine.editorCamera;
+            c.target = new Vec3(0, -0.05f, 0);
+            c.distance = 7f; c.yaw = 0.48f; c.pitch = 0.34f; c.fov = 48f;
+            _engine.UpdateCameraMatrices(_gl.ClientSize.Width, _gl.ClientSize.Height);
+            _gl.Invalidate();
+            Log("View reset.");
         }
 
         // ------------------------------------------------------------------
@@ -201,7 +331,7 @@ namespace AstraForge.Editor
 
         private void BuildMenu()
         {
-            _menu = new MenuStrip { Dock = DockStyle.Top, BackColor = Color.FromArgb(30, 32, 42), ForeColor = Color.White };
+            _menu = new MenuStrip { Dock = DockStyle.Top, BackColor = BG_HEADER, ForeColor = TEXT };
             var file = new ToolStripMenuItem("File");
             file.DropDownItems.Add("New Scene", null, (s, e) => NewScene());
             file.DropDownItems.Add("Save Scene", null, (s, e) => SaveScene());
@@ -214,7 +344,9 @@ namespace AstraForge.Editor
             for (int i = 0; i < SHAPES.Length; i++)
             {
                 int mt = i;
-                go.DropDownItems.Add(SHAPES[i], null, (s, e) => AddGameObject(mt, SHAPES[i]));
+                var item = new ToolStripMenuItem(SHAPES[i], null, (s, e) => AddGameObject(mt, SHAPES[i]));
+                item.ToolTipText = "Add " + SHAPES[i];
+                go.DropDownItems.Add(item);
             }
             go.DropDownItems.Add("-");
             go.DropDownItems.Add("Empty", null, (s, e) => AddGameObject(-1, "GameObject"));
@@ -232,8 +364,6 @@ namespace AstraForge.Editor
             aav.DropDownItems.Add(cmp);
             aav.DropDownItems.Add("Build AAV Benchmark Scene", null, (s, e) =>
             {
-                // AAV benchmark uses the legacy Entity3D path: clear the GameObject scene
-                // so the renderer falls back to it.
                 _engine.scene = new AstraForge.Engine.ObjectModel.Scene();
                 _engine.BuildAavBenchmarkScene();
                 RefreshHierarchyTree();
@@ -249,13 +379,15 @@ namespace AstraForge.Editor
 
         private void BuildToolStrip()
         {
-            _tool = new ToolStrip { Dock = DockStyle.Top, BackColor = Color.FromArgb(30, 32, 42), ForeColor = Color.White };
-            var play = new ToolStripButton("▶ Play") { BackColor = Color.FromArgb(60, 140, 70) };
-            var stop = new ToolStripButton("■ Stop") { BackColor = Color.FromArgb(150, 70, 70) };
+            _tool = new ToolStrip { Dock = DockStyle.Top, BackColor = BG_HEADER, ForeColor = TEXT };
+            var play = new ToolStripButton("▶ Play") { BackColor = Color.FromArgb(60, 140, 70), ForeColor = Color.White };
+            var stop = new ToolStripButton("■ Stop") { BackColor = Color.FromArgb(150, 70, 70), ForeColor = Color.White };
             var save = new ToolStripButton("Save Scene");
             var load = new ToolStripButton("Load Scene");
             var neu = new ToolStripButton("New Scene");
             var bench = new ToolStripButton("AAV Bench");
+            _tip.SetToolTip(play, "Enter play mode (Game view)");
+            _tip.SetToolTip(stop, "Stop play mode");
             play.Click += (s, e) => { _prevViewBeforePlay = _gameView; SetView(true); _playing = true; Log("Play mode ON."); };
             stop.Click += (s, e) => { _playing = false; SetView(_prevViewBeforePlay); Log("Play mode OFF."); };
             save.Click += (s, e) => SaveScene();
@@ -274,8 +406,8 @@ namespace AstraForge.Editor
 
         private void BuildStatus()
         {
-            _statusStrip = new StatusStrip { Dock = DockStyle.Bottom, BackColor = Color.FromArgb(30, 32, 42) };
-            _statusLbl = new ToolStripStatusLabel("FPS: —") { ForeColor = Color.LightGray };
+            _statusStrip = new StatusStrip { Dock = DockStyle.Bottom, BackColor = BG_HEADER, ForeColor = TEXT_DIM };
+            _statusLbl = new ToolStripStatusLabel("FPS: —") { ForeColor = TEXT_DIM };
             _statusStrip.Items.Add(_statusLbl);
         }
 
@@ -290,24 +422,34 @@ namespace AstraForge.Editor
                 FlowDirection = FlowDirection.TopDown,
                 WrapContents = false,
                 AutoScroll = true,
-                Padding = new Padding(8),
-                BackColor = Color.FromArgb(36, 38, 48)
+                Padding = new Padding(10),
+                BackColor = BG_PANEL,
+                Margin = new Padding(0, 24, 0, 0)
             };
             parent.Controls.Add(_inspHost);
         }
 
-        private Label SectionLabel(string t) => new Label { Text = t, Width = 240, ForeColor = Color.FromArgb(120, 200, 255), Font = new Font("Segoe UI", 9, FontStyle.Bold), Margin = new Padding(0, 8, 0, 2) };
-        private NumericUpDown Nud(float min, float max, float step, int decimals = 3) => new NumericUpDown { Minimum = (decimal)min, Maximum = (decimal)max, Increment = (decimal)step, Width = 70, DecimalPlaces = decimals };
+        private Label SectionLabel(string t) => new Label
+        {
+            Text = t,
+            Width = 250,
+            ForeColor = HL,
+            Font = new Font("Segoe UI", 9, FontStyle.Bold),
+            Margin = new Padding(0, 10, 0, 2),
+            Padding = new Padding(0, 0, 0, 0)
+        };
+
+        private NumericUpDown Nud(float min, float max, float step, int decimals = 3) => new NumericUpDown { Minimum = (decimal)min, Maximum = (decimal)max, Increment = (decimal)step, Width = 64, DecimalPlaces = decimals, BackColor = BG_PANEL2, ForeColor = TEXT, BorderStyle = BorderStyle.FixedSingle };
         private Control Row(params Control[] cs)
         {
-            var fl = new FlowLayoutPanel { Width = 240, Height = 30, WrapContents = false, Margin = new Padding(0) };
+            var fl = new FlowLayoutPanel { Width = 252, Height = 28, WrapContents = false, Margin = new Padding(0) };
             foreach (var c in cs) fl.Controls.Add(c);
             return fl;
         }
         private Control Labeled(string text, Control c)
         {
-            var fl = new FlowLayoutPanel { Width = 240, WrapContents = false, Margin = new Padding(0, 0, 0, 4) };
-            if (!string.IsNullOrEmpty(text)) fl.Controls.Add(new Label { Text = text, Width = 240, ForeColor = Color.LightGray, Margin = new Padding(0, 0, 0, 2) });
+            var fl = new FlowLayoutPanel { Width = 252, WrapContents = false, Margin = new Padding(0, 0, 0, 6) };
+            if (!string.IsNullOrEmpty(text)) fl.Controls.Add(new Label { Text = text, Width = 252, ForeColor = TEXT_DIM, Margin = new Padding(0, 0, 0, 2) });
             fl.Controls.Add(c);
             return fl;
         }
@@ -329,53 +471,62 @@ namespace AstraForge.Editor
             var go = _engine.selectedGO;
             if (go == null)
             {
-                _inspHost.Controls.Add(new Label { Text = "(no selection)", ForeColor = Color.Gray, Width = 240 });
+                _inspHost.Controls.Add(new Label { Text = "(no selection — click an object in the Scene or Hierarchy)", ForeColor = TEXT_DIM, Width = 250 });
                 _suppress = false;
                 return;
             }
 
             // GameObject identity
             _inspHost.Controls.Add(SectionLabel("GameObject"));
-            var nameTb = new TextBox { Text = go.name, Width = 230 };
+            var nameTb = new TextBox { Text = go.name, Width = 240, BackColor = BG_PANEL2, ForeColor = TEXT, BorderStyle = BorderStyle.FixedSingle };
             nameTb.Leave += (s, e) => { go.name = nameTb.Text; RefreshHierarchyTree(); };
             _inspHost.Controls.Add(Labeled("Name", nameTb));
-            var activeChk = new CheckBox { Checked = go.activeSelf, Text = "Active Self", Width = 230, ForeColor = Color.White };
+            var activeChk = new CheckBox { Checked = go.activeSelf, Text = "Active Self", Width = 240, ForeColor = TEXT };
             activeChk.CheckedChanged += (s, e) => { go.activeSelf = activeChk.Checked; _gl.Invalidate(); };
             _inspHost.Controls.Add(Labeled("", activeChk));
-            _inspHost.Controls.Add(Labeled("Id", new Label { Text = go.id, Width = 230, ForeColor = Color.Gray }));
+            _inspHost.Controls.Add(Labeled("Id", new Label { Text = go.id, Width = 240, ForeColor = TEXT_DIM }));
 
-            // Components (reflection-driven)
+            // Components (reflective)
             _inspHost.Controls.Add(SectionLabel("Components"));
             foreach (var comp in go.GetComponents())
             {
                 _inspHost.Controls.Add(SectionLabel(comp.GetType().Name));
-                var enabledChk = new CheckBox { Checked = comp.enabled, Text = "Enabled", Width = 230, ForeColor = Color.White };
+                var enabledChk = new CheckBox { Checked = comp.enabled, Text = "Enabled", Width = 240, ForeColor = TEXT };
                 enabledChk.CheckedChanged += (s, e) => { comp.enabled = enabledChk.Checked; _gl.Invalidate(); };
                 _inspHost.Controls.Add(Labeled("", enabledChk));
                 foreach (var f in comp.GetType().GetFields(BindingFlags.Public | BindingFlags.Instance))
                 {
                     if (f.GetCustomAttribute<System.Text.Json.Serialization.JsonIgnoreAttribute>() != null) continue;
-                    if (f.Name == "enabled") continue; // shown explicitly above
+                    if (f.Name == "enabled") continue;
                     var ctl = MakeFieldEditor(comp, f);
                     if (ctl == null) continue;
                     _inspHost.Controls.Add(Labeled(PrettyName(f.Name), ctl));
                 }
             }
 
+            // Add Component
+            _inspHost.Controls.Add(SectionLabel("Add Component"));
+            var addCb = new ComboBox { Width = 240, DropDownStyle = ComboBoxStyle.DropDownList, BackColor = BG_PANEL2, ForeColor = TEXT };
+            addCb.Items.AddRange(new[] { "Mesh Filter", "Mesh Renderer", "Camera" });
+            addCb.SelectedIndexChanged += (s, e) =>
+            {
+                if (addCb.SelectedIndex < 0) return;
+                AddComponentToSelected((string)addCb.SelectedItem);
+                addCb.SelectedIndex = -1;
+            };
+            addCb.SelectedIndex = -1;
+            _inspHost.Controls.Add(Labeled("", addCb));
+
             // Actions
             _inspHost.Controls.Add(SectionLabel("Actions"));
-            var dup = new Button { Text = "Duplicate", Width = 110, Height = 28, BackColor = Color.FromArgb(50, 120, 200), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
-            var del = new Button { Text = "Delete", Width = 110, Height = 28, BackColor = Color.FromArgb(150, 70, 70), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+            var dup = new Button { Text = "Duplicate", Width = 116, Height = 28, FlatStyle = FlatStyle.Flat, BackColor = ACCENT, ForeColor = Color.White };
+            var del = new Button { Text = "Delete", Width = 116, Height = 28, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(150, 70, 70), ForeColor = Color.White };
             dup.Click += (s, e) => DuplicateSelected();
             del.Click += (s, e) => DeleteSelected();
             _inspHost.Controls.Add(Row(dup, del));
             _suppress = false;
         }
 
-        /// <summary>
-        /// Reflectively build an editor control for one component field. The control writes
-        /// straight back to the field and invalidates the GL view; no per-type hardcoding.
-        /// </summary>
         private Control MakeFieldEditor(Component comp, FieldInfo f)
         {
             var t = f.FieldType;
@@ -397,26 +548,26 @@ namespace AstraForge.Editor
             {
                 if (f.Name == "meshType")
                 {
-                    var cb = new ComboBox { Width = 230, DropDownStyle = ComboBoxStyle.DropDownList };
+                    var cb = new ComboBox { Width = 240, DropDownStyle = ComboBoxStyle.DropDownList, BackColor = BG_PANEL2, ForeColor = TEXT };
                     cb.Items.AddRange(SHAPES);
                     cb.SelectedIndex = Math.Max(0, (int)val);
                     cb.SelectedIndexChanged += (s, e) => { f.SetValue(comp, cb.SelectedIndex); MarkDirty(); };
                     return cb;
                 }
-                var n = new NumericUpDown { Minimum = int.MinValue, Maximum = int.MaxValue, Increment = 1, Width = 230, DecimalPlaces = 0 };
+                var n = new NumericUpDown { Minimum = int.MinValue, Maximum = int.MaxValue, Increment = 1, Width = 240, DecimalPlaces = 0, BackColor = BG_PANEL2, ForeColor = TEXT, BorderStyle = BorderStyle.FixedSingle };
                 n.Value = (decimal)(int)val;
                 n.ValueChanged += (s, e) => { f.SetValue(comp, (int)n.Value); MarkDirty(); };
                 return n;
             }
             if (t == typeof(bool))
             {
-                var c = new CheckBox { Checked = (bool)val, Text = "", Width = 230, ForeColor = Color.White };
+                var c = new CheckBox { Checked = (bool)val, Text = "", Width = 240, ForeColor = TEXT };
                 c.CheckedChanged += (s, e) => { f.SetValue(comp, c.Checked); MarkDirty(); };
                 return c;
             }
             if (t.IsEnum)
             {
-                var cb = new ComboBox { Width = 230, DropDownStyle = ComboBoxStyle.DropDownList };
+                var cb = new ComboBox { Width = 240, DropDownStyle = ComboBoxStyle.DropDownList, BackColor = BG_PANEL2, ForeColor = TEXT };
                 foreach (var en in Enum.GetValues(t)) cb.Items.Add(en.ToString());
                 cb.SelectedItem = val.ToString();
                 cb.SelectedIndexChanged += (s, e) => { f.SetValue(comp, Enum.Parse(t, (string)cb.SelectedItem)); MarkDirty(); };
@@ -424,7 +575,7 @@ namespace AstraForge.Editor
             }
             if (t == typeof(string))
             {
-                var tb = new TextBox { Text = (string)val ?? "", Width = 230 };
+                var tb = new TextBox { Text = (string)val ?? "", Width = 240, BackColor = BG_PANEL2, ForeColor = TEXT, BorderStyle = BorderStyle.FixedSingle };
                 tb.Leave += (s, e) => { f.SetValue(comp, tb.Text); MarkDirty(); };
                 return tb;
             }
@@ -454,20 +605,21 @@ namespace AstraForge.Editor
             }
             if (t == typeof(Material))
             {
-                var cb = new ComboBox { Width = 230, DropDownStyle = ComboBoxStyle.DropDownList };
+                var cb = new ComboBox { Width = 214, DropDownStyle = ComboBoxStyle.DropDownList, BackColor = BG_PANEL2, ForeColor = TEXT };
                 for (int i = 0; i < Materials.Presets.Count; i++) cb.Items.Add(Materials.Presets[i].name);
                 cb.SelectedIndex = IndexOfMaterial((Material)val);
-                cb.SelectedIndexChanged += (s, e) => { f.SetValue(comp, Materials.Presets[cb.SelectedIndex]); MarkDirty(); };
-                return cb;
+                var sw = new PictureBox { Width = 20, Height = 20, BackColor = MatToColor((Material)val), BorderStyle = BorderStyle.FixedSingle };
+                cb.SelectedIndexChanged += (s, e) => { f.SetValue(comp, Materials.Presets[cb.SelectedIndex]); sw.BackColor = MatToColor(Materials.Presets[cb.SelectedIndex]); MarkDirty(); };
+                return Row(cb, sw);
             }
             if (t == typeof(AssetRef))
             {
                 var a = (AssetRef)val;
-                var tb = new TextBox { Text = a.guid ?? "", Width = 230 };
+                var tb = new TextBox { Text = a.guid ?? "", Width = 240, BackColor = BG_PANEL2, ForeColor = TEXT, BorderStyle = BorderStyle.FixedSingle };
                 tb.Leave += (s, ev) => { f.SetValue(comp, new AssetRef(tb.Text, a.path)); MarkDirty(); };
                 return tb;
             }
-            return new Label { Text = "(" + t.Name + " — not editable)", Width = 230, ForeColor = Color.Gray };
+            return new Label { Text = "(" + t.Name + " — not editable)", Width = 240, ForeColor = TEXT_DIM };
         }
 
         // ------------------------------------------------------------------
@@ -475,7 +627,10 @@ namespace AstraForge.Editor
         // ------------------------------------------------------------------
         private TreeNode MakeNode(GameObject go)
         {
-            var node = new TreeNode(go.name) { Tag = go };
+            string key = "go";
+            if (go.GetComponent<CameraComponent>() != null) key = "cam";
+            else if (go.GetComponent<MeshFilter>() != null) key = "mesh";
+            var node = new TreeNode(go.name) { Tag = go, ImageKey = key, SelectedImageKey = key };
             foreach (var c in go.children) node.Nodes.Add(MakeNode(c));
             return node;
         }
@@ -512,6 +667,13 @@ namespace AstraForge.Editor
             }
         }
 
+        private void BeginRename()
+        {
+            if (_hierTree.SelectedNode == null) return;
+            _allowRename = true;
+            _hierTree.SelectedNode.BeginEdit();
+        }
+
         private void SelectGO(GameObject go)
         {
             _engine.selectedGO = go;
@@ -520,7 +682,7 @@ namespace AstraForge.Editor
         }
 
         // ------------------------------------------------------------------
-        // GameObject / scene ops (new model)
+        // GameObject / scene ops
         // ------------------------------------------------------------------
         private void AddGameObject(int meshType, string name)
         {
@@ -540,11 +702,42 @@ namespace AstraForge.Editor
             Log("Added " + name);
         }
 
+        private void AddChild()
+        {
+            var parent = _engine.selectedGO;
+            if (parent == null) { Log("Select a parent object first."); return; }
+            var child = new GameObject("Child");
+            child.transform.localPosition = new Vec3(0, 0.5f, 0);
+            child.AddComponent<MeshFilter>().meshType = MeshTypes.CUBE;
+            child.AddComponent<MeshRenderer>().material = Materials.Presets[0];
+            child.SetParent(parent);
+            _engine.scene.RebuildIndex();
+            SelectGO(child);
+            Log("Added child to " + parent.name);
+        }
+
+        private void AddComponentToSelected(string typeName)
+        {
+            var go = _engine.selectedGO;
+            if (go == null) return;
+            Component c = typeName switch
+            {
+                "Mesh Filter" => go.AddComponent<MeshFilter>(),
+                "Mesh Renderer" => go.AddComponent<MeshRenderer>(),
+                "Camera" => go.AddComponent<CameraComponent>(),
+                _ => null
+            };
+            if (c == null) return;
+            _engine.scene.RebuildIndex();
+            RefreshInspector();
+            RefreshHierarchyTree();
+            Log("Added " + typeName + " to " + go.name);
+        }
+
         private void DeleteSelected()
         {
             var go = _engine.selectedGO;
             if (go == null) return;
-            // Detach children to roots so they are not lost, then remove.
             foreach (var c in go.children.ToArray()) c.SetParent(null);
             _engine.scene.Remove(go);
             _engine.selectedGO = null;
@@ -568,12 +761,10 @@ namespace AstraForge.Editor
         private GameObject CloneGameObject(GameObject src)
         {
             var dst = new GameObject(src.name);
-            // copy transform fields
             dst.transform.localPosition = src.transform.localPosition.Clone();
             dst.transform.localRotation = new Quat(src.transform.localRotation.x, src.transform.localRotation.y, src.transform.localRotation.z, src.transform.localRotation.w);
             dst.transform.localScale = src.transform.localScale.Clone();
             dst.activeSelf = src.activeSelf;
-            // copy every component (except the implicit Transform) field-by-field
             foreach (var comp in src.GetComponents())
             {
                 if (comp is Transform) continue;
@@ -702,15 +893,24 @@ namespace AstraForge.Editor
             if (++_statusTick % 8 == 0)
             {
                 int objs = _engine.scene != null ? _engine.scene.roots.Count : 0;
-                _statusLbl.Text = $"FPS {_engine.profiler.fps:0} | go-roots {objs} | draws {_engine.profiler.drawCalls} | tris {_engine.profiler.triangles}";
+                var sel = _engine.selectedGO;
+                string selTxt = sel == null ? "none" : sel.name;
+                _statusLbl.Text = $"FPS {_engine.profiler.fps:0} | GO-roots {objs} | draws {_engine.profiler.drawCalls} | tris {_engine.profiler.triangles} | sel: {selTxt} | {(_gameView ? "Game" : "Scene")}";
             }
         }
 
         // ------------------------------------------------------------------
-        // Input (orbit + raycast selection)
+        // Input (orbit + raycast selection) + shortcuts
         // ------------------------------------------------------------------
         private bool _dragging = false;
         private int _lastX = 0, _lastY = 0, _downX = 0, _downY = 0;
+
+        private void MainForm_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Delete) { DeleteSelected(); e.Handled = true; }
+            else if (e.KeyCode == Keys.F2) { BeginRename(); e.Handled = true; }
+            else if (e.KeyCode == Keys.F && !_gameView) { FrameSelected(); e.Handled = true; }
+        }
 
         private void Gl_MouseDown(object sender, MouseEventArgs e)
         {
@@ -746,7 +946,6 @@ namespace AstraForge.Editor
         // ------------------------------------------------------------------
         // Math helpers
         // ------------------------------------------------------------------
-        // Standard Z-Y-X Tait-Bryan (roll about X, pitch about Y, yaw about Z) <-> quaternion.
         private static Quat EulerDegToQuat(float rx, float ry, float rz)
         {
             double hx = rx * DEG * 0.5, hy = ry * DEG * 0.5, hz = rz * DEG * 0.5;
@@ -768,6 +967,13 @@ namespace AstraForge.Editor
             double yaw = Math.Atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z));
             return new[] { (float)(roll * 180 / Math.PI), (float)(pitch * 180 / Math.PI), (float)(yaw * 180 / Math.PI) };
         }
+
+        private static Color MatToColor(Material m)
+        {
+            if (m?.albedo == null || m.albedo.Length < 3) return Color.Gray;
+            return Color.FromArgb(255, ClampB(m.albedo[0]), ClampB(m.albedo[1]), ClampB(m.albedo[2]));
+        }
+        private static int ClampB(float v) => (int)Math.Max(0, Math.Min(255, v * 255));
 
         private int IndexOfMaterial(Material m)
         {
