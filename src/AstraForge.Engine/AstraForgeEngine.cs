@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Text.Json;
 using AstraForge.Engine.Math;
 using AstraForge.Engine.ObjectModel;
+using Scene = AstraForge.Engine.ObjectModel.Scene;
 using AstraForge.Engine.Physics;
 using AstraForge.Engine.Rendering;
 using AstraForge.Engine.Scene;
