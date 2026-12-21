@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Text.Json;
 using AstraForge.Engine.Math;
+using AstraForge.Engine.ObjectModel;
 using AstraForge.Engine.Physics;
 using AstraForge.Engine.Rendering;
 using AstraForge.Engine.Scene;
@@ -57,6 +58,10 @@ namespace AstraForge.Engine
         public Entity3D selected;
         public SpringJoint heroSpring;
 
+        // New Unity-style object model (Slice 1-6). The renderer + editor operate on this.
+        public Scene scene = new Scene();
+        public GameObject selectedGO = null;
+
         public float currentWeightKg = 2.5f;
         public int maxDynamicBodies = 56;
 
@@ -97,6 +102,93 @@ namespace AstraForge.Engine
             gameCamera.distance = editorCamera.distance;
             gameCamera.target.CopyFrom(editorCamera.target);
             camera = editorCamera;
+
+            BuildComponentShowcase();
+        }
+
+        /// <summary>Populate the new GameObject/Component scene with a small demo (floor, hero, primitives, main camera).</summary>
+        private void BuildComponentShowcase()
+        {
+            if (scene == null) scene = new Scene();
+
+            var floor = new GameObject("Floor");
+            floor.transform.localPosition = new Vec3(0, 0, 0);
+            floor.transform.localScale = new Vec3(8, 1, 8);
+            var ff = floor.AddComponent<MeshFilter>(); ff.meshType = MeshTypes.FLOOR;
+            floor.AddComponent<MeshRenderer>().material = Materials.Presets[4]; // marble
+            scene.AddRoot(floor);
+
+            var hero = new GameObject("Hero");
+            hero.transform.localPosition = new Vec3(0, 1.0f, 0);
+            var hf = hero.AddComponent<MeshFilter>(); hf.meshType = MeshTypes.CAPSULE;
+            hero.AddComponent<MeshRenderer>().material = Materials.Presets[7]; // hologram
+            scene.AddRoot(hero);
+
+            var presets = new[] { 0, 1, 2, 3, 5 };
+            var names = new[] { "Cube", "Sphere", "Cylinder", "Torus", "Cone" };
+            for (int i = 0; i < presets.Length; i++)
+            {
+                float a = i * (MathF.PI * 2f / presets.Length);
+                var go = new GameObject(names[i]);
+                go.transform.localPosition = new Vec3(MathF.Cos(a) * 3.2f, 0.8f, MathF.Sin(a) * 3.2f);
+                var mf = go.AddComponent<MeshFilter>(); mf.meshType = presets[i];
+                go.AddComponent<MeshRenderer>().material = Materials.Presets[i % Materials.Presets.Count];
+                scene.AddRoot(go);
+            }
+
+            var cam = new GameObject("Main Camera");
+            cam.transform.localPosition = new Vec3(0, 3.2f, 7.5f);
+            cam.AddComponent<CameraComponent>().fov = 48f;
+            scene.AddRoot(cam);
+
+            scene.RebuildIndex();
+        }
+
+        public string SerializeScene()
+        {
+            if (scene == null) scene = new Scene();
+            return SceneSerializer.Serialize(scene);
+        }
+
+        public void LoadScene(string json)
+        {
+            scene = SceneSerializer.Deserialize(json);
+            selectedGO = null;
+        }
+
+        /// <summary>Screen-space pick against GameObjects that have a MeshFilter+MeshRenderer. Returns the nearest hit.</summary>
+        public GameObject PickGameObject(float screenX, float screenY, int width, int height)
+        {
+            if (scene == null) return null;
+            var list = new List<GameObject>();
+            CollectRenderable(scene.roots, list);
+            float bestDist = float.MaxValue;
+            GameObject best = null;
+            foreach (var go in list)
+            {
+                var t = go.transform; if (t == null) continue;
+                var model = new Mat4(); model.SetTRS(t.GetWorldPosition(), t.localRotation, t.localScale);
+                var mvp = Mat4.Multiply(camera.proj, Mat4.Multiply(camera.view, model, new Mat4()), new Mat4());
+                float w = mvp.m[15];
+                if (MathF.Abs(w) < 1e-5f) continue;
+                float ndcx = mvp.m[12] / w, ndcy = mvp.m[13] / w;
+                float sx = (ndcx * 0.5f + 0.5f) * width;
+                float sy = (1.0f - (ndcy * 0.5f + 0.5f)) * height;
+                float dx = sx - screenX, dy = sy - screenY;
+                float d = dx * dx + dy * dy;
+                if (d < 28f * 28f && mvp.m[14] < bestDist) { bestDist = mvp.m[14]; best = go; }
+            }
+            return best;
+        }
+
+        private void CollectRenderable(List<GameObject> roots, List<GameObject> outList)
+        {
+            foreach (var go in roots)
+            {
+                if (go.activeInHierarchy && go.GetComponent<MeshFilter>() != null && go.GetComponent<MeshRenderer>() != null)
+                    outList.Add(go);
+                CollectRenderable(go.children, outList);
+            }
         }
 
         /// <summary>Switch the active render camera between the editor (free orbit) and game cameras.</summary>

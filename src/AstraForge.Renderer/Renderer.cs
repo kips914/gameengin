@@ -6,6 +6,7 @@ using System.Drawing.Text;
 using OpenTK.Graphics.OpenGL;
 using AstraForge.Engine;
 using AstraForge.Engine.Math;
+using AstraForge.Engine.ObjectModel;
 using AstraForge.Engine.Scene;
 using AstraForge.Engine.Tech;
 using AstraForge.Engine.Rendering;
@@ -260,6 +261,12 @@ namespace AstraForge.Renderer
             _drawCalls++;
             GL.Enable(EnableCap.DepthTest);
 
+            // Prefer the new GameObject/Component scene when present; otherwise fall back
+            // to the legacy Entity3D showcase path.
+            if (engine.scene != null && engine.scene.roots.Count > 0)
+                RenderComponentScene(engine, proj, view, vp);
+            else
+            {
             // PBR entities
             _pbrProg.Use();
             _sinkProg = _pbrProg;
@@ -313,6 +320,7 @@ namespace AstraForge.Renderer
 
             // Wire overlay for selected
             RenderWire(engine, proj, view);
+            }
 
             // Ground grid + XYZ axes (drawn last so it reads on top of the floor but is
             // still occluded by objects in front of it).
@@ -420,6 +428,80 @@ namespace AstraForge.Renderer
             _drawCalls++;
             // restore triangle IBO for next time this VAO is bound
             GL.BindBuffer(BufferTarget.ElementArrayBuffer, mesh.Ibo);
+        }
+
+        // ------------------------------------------------------------------
+        // New GameObject/Component scene rendering (Slice 6)
+        // ------------------------------------------------------------------
+        private void RenderComponentScene(AstraForgeEngine engine, Mat4 proj, Mat4 view, Mat4 vp)
+        {
+            var cam = engine.camera;
+            _pbrProg.Use();
+            _sinkProg = _pbrProg;
+            _pbrProg.SetVec3("u_CamPos", cam.position.x, cam.position.y, cam.position.z);
+            _pbrProg.SetVec3("u_SunDir", engine.sunDir.x, engine.sunDir.y, engine.sunDir.z);
+            _pbrProg.SetFloat("u_FloorY", engine.physics.floorY);
+            _pbrProg.SetFloat("u_Time", engine.elapsedSec);
+            _pbrProg.SetInt("u_BuoyancyWaterEnabled", engine.physics.buoyancyEnabled ? 1 : 0);
+            _pbrProg.SetFloat("u_WaterLevelY", engine.physics.waterLevelY);
+            engine.techRegistry.ApplyUniformsAll(this, engine);
+
+            var identity = new Mat4();
+            foreach (var root in engine.scene.roots)
+                DrawGameObject(engine, root, proj, view, identity);
+
+            _sinkProg = null;
+
+            if (engine.selectedGO != null)
+                RenderWireGO(engine, engine.selectedGO, proj, view);
+        }
+
+        private void DrawGameObject(AstraForgeEngine engine, GameObject go, Mat4 proj, Mat4 view, Mat4 parentModel)
+        {
+            var t = go.transform;
+            if (t == null) return;
+            var local = new Mat4();
+            local.SetTRS(t.localPosition, t.localRotation, t.localScale);
+            var model = Mat4.Multiply(parentModel, local, new Mat4());
+
+            if (go.activeInHierarchy)
+            {
+                var mf = go.GetComponent<MeshFilter>();
+                var mr = go.GetComponent<MeshRenderer>();
+                if (mf != null && mr != null)
+                {
+                    var mesh = GetMesh(mf.meshType);
+                    mesh.Bind();
+                    var mvp = Mvp(proj, view, model);
+                    _pbrProg.SetMatrix4("u_Model", model.m);
+                    _pbrProg.SetMatrix4("u_MVP", mvp.m);
+                    SetMaterial(_pbrProg, mr.material ?? Materials.Presets[0]);
+                    _pbrProg.SetInt("u_CurrentEntityId", -1);
+                    GL.BindBuffer(BufferTarget.ElementArrayBuffer, mesh.Ibo);
+                    GL.DrawElements(PrimitiveType.Triangles, mesh.IndexCount, DrawElementsType.UnsignedShort, 0);
+                    _drawCalls++; _triangles += mesh.IndexCount / 3;
+                }
+            }
+            foreach (var c in go.children) DrawGameObject(engine, c, proj, view, model);
+        }
+
+        private void RenderWireGO(AstraForgeEngine engine, GameObject go, Mat4 proj, Mat4 view)
+        {
+            var t = go.transform;
+            if (t == null) return;
+            var mf = go.GetComponent<MeshFilter>();
+            if (mf == null) return;
+            var model = new Mat4();
+            model.SetTRS(t.GetWorldPosition(), t.localRotation, t.localScale);
+            var mvp = Mvp(proj, view, model);
+            var mesh = GetMesh(mf.meshType);
+            _wireProg.Use();
+            _wireProg.SetMatrix4("u_MVP", mvp.m);
+            _wireProg.SetVec3("u_WireColor", 1.0f, 0.85f, 0.1f);
+            mesh.Bind();
+            GL.BindBuffer(BufferTarget.ElementArrayBuffer, mesh.WireIbo);
+            GL.DrawElements(PrimitiveType.Lines, mesh.WireIndexCount, DrawElementsType.UnsignedShort, 0);
+            _drawCalls++;
         }
 
         // ------------------------------------------------------------------
