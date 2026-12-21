@@ -18,7 +18,7 @@ namespace AstraForge.Engine.ObjectModel
         // Hierarchy links are runtime object references; serialization stores the parent
         // id (see parentId) and the links are rebuilt on load.
         [JsonIgnore] public GameObject parent = null;
-        [JsonIgnore] internal List<GameObject> children = new List<GameObject>();
+        [JsonIgnore] public List<GameObject> children = new List<GameObject>();
         [JsonIgnore] public Transform transform { get; internal set; }
 
         // Serialized as a plain string, never as an object reference.
