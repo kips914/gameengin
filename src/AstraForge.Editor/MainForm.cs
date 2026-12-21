@@ -386,8 +386,8 @@ namespace AstraForge.Editor
             var load = new ToolStripButton("Load Scene");
             var neu = new ToolStripButton("New Scene");
             var bench = new ToolStripButton("AAV Bench");
-            _tip.SetToolTip(play, "Enter play mode (Game view)");
-            _tip.SetToolTip(stop, "Stop play mode");
+            play.ToolTipText = "Enter play mode (Game view)";
+            stop.ToolTipText = "Stop play mode";
             play.Click += (s, e) => { _prevViewBeforePlay = _gameView; SetView(true); _playing = true; Log("Play mode ON."); };
             stop.Click += (s, e) => { _playing = false; SetView(_prevViewBeforePlay); Log("Play mode OFF."); };
             save.Click += (s, e) => SaveScene();
