@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Reflection;
 using System.Windows.Forms;
 using OpenTK.GLControl;
 using OpenTK.Windowing.Common;
@@ -10,6 +12,8 @@ using AstraForge.Engine.Math;
 using AstraForge.Engine.Scene;
 using AstraForge.Engine.World;
 using AstraForge.Engine.AAV;
+using AstraForge.Engine.Assets;
+using AstraForge.Engine.ObjectModel;
 using GlRenderer = AstraForge.Renderer.Renderer;
 
 namespace AstraForge.Editor
@@ -17,8 +21,13 @@ namespace AstraForge.Editor
     /// <summary>
     /// Unity-like level/game editor. Launched from the Hub for a specific project.
     /// Layout: menu + toolbar on top, Hierarchy | Scene+Inspector in the middle,
-    /// Project browser + Console at the bottom, status strip. Supports adding/editing
-    /// game objects, scene save/load and live engine/AAV control.
+    /// Project browser + Console at the bottom, status strip.
+    ///
+    /// The editor drives the new GameObject/Component data model (Slice 1-6): the
+    /// Hierarchy is a tree of GameObjects, the Inspector is reflective (it enumerates
+    /// each component's fields and generates controls), and Scene-view selection is a
+    /// raycast against the GameObjects. The renderer already knows how to draw the
+    /// GameObject scene; the legacy Entity3D path remains for the AAV benchmark demo.
     /// </summary>
     public class MainForm : Form
     {
@@ -37,19 +46,14 @@ namespace AstraForge.Editor
         private Button _sceneTab, _gameTab;
 
         private static readonly string[] SHAPES = { "Cube", "Sphere", "Cylinder", "Torus", "Capsule", "Cone", "Plane" };
+        private static readonly float DEG = (float)Math.PI / 180f;
 
         // panels / lists
-        private ListBox _hierarchy;
-        private System.Collections.Generic.List<Entity3D> _hierEntities = new System.Collections.Generic.List<Entity3D>();
+        private TreeView _hierTree;
         private ListBox _assets;
         private TextBox _console;
         private ToolStripStatusLabel _statusLbl;
-
-        // inspector
-        private TextBox _nameTb;
-        private NumericUpDown _px, _py, _pz, _rx, _ry, _rz, _scaleN, _weightN;
-        private ComboBox _meshCb, _matCb;
-        private CheckBox _dynChk;
+        private FlowLayoutPanel _inspHost;
 
         public MainForm(EditorProject project)
         {
@@ -72,12 +76,12 @@ namespace AstraForge.Editor
             var rightV = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterDistance = 820 };
             var botV = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterDistance = 720 };
 
-            // Hierarchy
+            // Hierarchy (tree of GameObjects)
             var hierPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(36, 38, 48) };
             hierPanel.Controls.Add(new Label { Text = "Hierarchy", Dock = DockStyle.Top, Height = 22, ForeColor = Color.FromArgb(120, 200, 255), BackColor = Color.FromArgb(30, 32, 42), Padding = new Padding(6, 3, 0, 0) });
-            _hierarchy = new ListBox { Dock = DockStyle.Fill, BackColor = Color.FromArgb(40, 42, 52), ForeColor = Color.White, BorderStyle = BorderStyle.None };
-            _hierarchy.SelectedIndexChanged += (s, e) => OnHierarchySelect();
-            hierPanel.Controls.Add(_hierarchy);
+            _hierTree = new TreeView { Dock = DockStyle.Fill, BackColor = Color.FromArgb(40, 42, 52), ForeColor = Color.White, BorderStyle = BorderStyle.None, HideSelection = false };
+            _hierTree.AfterSelect += (s, e) => OnHierarchySelect();
+            hierPanel.Controls.Add(_hierTree);
 
             // Scene / Game viewport
             var scenePanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.Black };
@@ -150,9 +154,10 @@ namespace AstraForge.Editor
                 _timer = new Timer { Interval = 16 };
                 _timer.Tick += (ts, te) => _gl.Invalidate();
                 _timer.Start();
-                RefreshHierarchy();
+                RefreshHierarchyTree();
                 RefreshAssets();
-                Log("Editor ready." + (_project != null ? " Project: " + _project.Name : ""));
+                RefreshInspector();
+                Log("Editor ready. Scene model: GameObject/Component.");
             };
         }
 
@@ -206,12 +211,13 @@ namespace AstraForge.Editor
             file.DropDownItems.Add("Exit", null, (s, e) => Close());
 
             var go = new ToolStripMenuItem("GameObject");
-            string[] names = { "Cube", "Sphere", "Cylinder", "Torus", "Capsule", "Cone", "Plane" };
-            for (int i = 0; i < names.Length; i++)
+            for (int i = 0; i < SHAPES.Length; i++)
             {
                 int mt = i;
-                go.DropDownItems.Add(names[i], null, (s, e) => AddGameObject(mt, names[i]));
+                go.DropDownItems.Add(SHAPES[i], null, (s, e) => AddGameObject(mt, SHAPES[i]));
             }
+            go.DropDownItems.Add("-");
+            go.DropDownItems.Add("Empty", null, (s, e) => AddGameObject(-1, "GameObject"));
 
             var aav = new ToolStripMenuItem("AAV");
             aav.DropDownItems.Add("Enable", null, (s, e) => _engine.aav.Enable());
@@ -224,7 +230,15 @@ namespace AstraForge.Editor
             foreach (var x in new[] { "none", "native", "hyperoptcas", "spatial", "temporal", "neural" })
                 cmp.DropDownItems.Add(x, null, (s, e) => _engine.aav.compareMode = (AavCompareMode)Enum.Parse(typeof(AavCompareMode), x, true));
             aav.DropDownItems.Add(cmp);
-            aav.DropDownItems.Add("Build AAV Benchmark Scene", null, (s, e) => { _engine.BuildAavBenchmarkScene(); RefreshHierarchy(); Log("AAV benchmark scene built."); });
+            aav.DropDownItems.Add("Build AAV Benchmark Scene", null, (s, e) =>
+            {
+                // AAV benchmark uses the legacy Entity3D path: clear the GameObject scene
+                // so the renderer falls back to it.
+                _engine.scene = new AstraForge.Engine.ObjectModel.Scene();
+                _engine.BuildAavBenchmarkScene();
+                RefreshHierarchyTree();
+                Log("AAV benchmark scene built (legacy Entity3D path).");
+            });
 
             var help = new ToolStripMenuItem("Help");
             help.DropDownItems.Add("About", null, (s, e) => MessageBox.Show("AstraForge Editor — Unity-like game editor.\nAstraForge Adaptive Vision (AAV) enabled.", "About"));
@@ -247,7 +261,13 @@ namespace AstraForge.Editor
             save.Click += (s, e) => SaveScene();
             load.Click += (s, e) => LoadScene();
             neu.Click += (s, e) => NewScene();
-            bench.Click += (s, e) => { _engine.BuildAavBenchmarkScene(); RefreshHierarchy(); Log("AAV benchmark scene built."); };
+            bench.Click += (s, e) =>
+            {
+                _engine.scene = new AstraForge.Engine.ObjectModel.Scene();
+                _engine.BuildAavBenchmarkScene();
+                RefreshHierarchyTree();
+                Log("AAV benchmark scene built (legacy Entity3D path).");
+            };
             _tool.Items.AddRange(new ToolStripItem[] { play, stop, save, load, neu, bench });
             Controls.Add(_tool);
         }
@@ -260,11 +280,11 @@ namespace AstraForge.Editor
         }
 
         // ------------------------------------------------------------------
-        // Inspector
+        // Inspector (reflective)
         // ------------------------------------------------------------------
         private void BuildInspector(Panel parent)
         {
-            var fl = new FlowLayoutPanel
+            _inspHost = new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 FlowDirection = FlowDirection.TopDown,
@@ -273,48 +293,11 @@ namespace AstraForge.Editor
                 Padding = new Padding(8),
                 BackColor = Color.FromArgb(36, 38, 48)
             };
-            parent.Controls.Add(fl);
-
-            fl.Controls.Add(SectionLabel("GameObject"));
-            _nameTb = new TextBox { Width = 230 };
-            _nameTb.Leave += (s, e) => { if (_engine.selected != null) _engine.selected.name = _nameTb.Text; };
-            fl.Controls.Add(Labeled("Name", _nameTb));
-
-            _meshCb = new ComboBox { Width = 230, DropDownStyle = ComboBoxStyle.DropDownList };
-            _meshCb.Items.AddRange(SHAPES);
-            _meshCb.SelectedIndexChanged += (s, e) => { if (!_suppress && _engine.selected != null) _engine.SetSelectedShape(_meshCb.SelectedIndex); };
-            fl.Controls.Add(Labeled("Mesh", _meshCb));
-
-            _matCb = new ComboBox { Width = 230, DropDownStyle = ComboBoxStyle.DropDownList };
-            for (int i = 0; i < Materials.Presets.Count; i++) _matCb.Items.Add(Materials.Presets[i].name);
-            _matCb.SelectedIndexChanged += (s, e) => { if (!_suppress && _engine.selected != null) _engine.SetSelectedMaterial(_matCb.SelectedIndex); };
-            fl.Controls.Add(Labeled("Material", _matCb));
-
-            fl.Controls.Add(SectionLabel("Transform"));
-            _px = Nud(-50, 50, 0.05f); _py = Nud(-50, 50, 0.05f); _pz = Nud(-50, 50, 0.05f);
-            fl.Controls.Add(Labeled("Position X / Y / Z", Row(_px, _py, _pz)));
-            _rx = Nud(0, 360, 1); _ry = Nud(0, 360, 1); _rz = Nud(0, 360, 1);
-            fl.Controls.Add(Labeled("Rotation° X / Y / Z", Row(_rx, _ry, _rz)));
-            _scaleN = Nud(0.05f, 10, 0.05f);
-            fl.Controls.Add(Labeled("Scale (uniform)", _scaleN));
-
-            fl.Controls.Add(SectionLabel("Physics"));
-            _dynChk = new CheckBox { Text = "Dynamic (gravity)", Width = 230, ForeColor = Color.White };
-            _dynChk.CheckedChanged += (s, e) => { if (!_suppress && _engine.selected != null) _engine.SetEntityDynamic(_engine.selected, _dynChk.Checked); };
-            fl.Controls.Add(Labeled("", _dynChk));
-            _weightN = Nud(0.1f, 35, 0.1f);
-            fl.Controls.Add(Labeled("Weight (kg)", _weightN));
-
-            fl.Controls.Add(SectionLabel("Actions"));
-            var dup = new Button { Text = "Duplicate", Width = 110, Height = 28, BackColor = Color.FromArgb(50, 120, 200), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
-            var del = new Button { Text = "Delete", Width = 110, Height = 28, BackColor = Color.FromArgb(150, 70, 70), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
-            dup.Click += (s, e) => { if (_engine.selected != null) { _engine.DuplicateEntity(_engine.selected.id); RefreshHierarchy(); Log("Duplicated."); } };
-            del.Click += (s, e) => { if (_engine.selected != null && !_engine.selected.locked) { _engine.RemoveEntity(_engine.selected.id); RefreshHierarchy(); Log("Deleted."); } };
-            fl.Controls.Add(Row(dup, del));
+            parent.Controls.Add(_inspHost);
         }
 
         private Label SectionLabel(string t) => new Label { Text = t, Width = 240, ForeColor = Color.FromArgb(120, 200, 255), Font = new Font("Segoe UI", 9, FontStyle.Bold), Margin = new Padding(0, 8, 0, 2) };
-        private NumericUpDown Nud(float min, float max, float step) => new NumericUpDown { Minimum = (decimal)min, Maximum = (decimal)max, Increment = (decimal)step, Width = 70, DecimalPlaces = 3 };
+        private NumericUpDown Nud(float min, float max, float step, int decimals = 3) => new NumericUpDown { Minimum = (decimal)min, Maximum = (decimal)max, Increment = (decimal)step, Width = 70, DecimalPlaces = decimals };
         private Control Row(params Control[] cs)
         {
             var fl = new FlowLayoutPanel { Width = 240, Height = 30, WrapContents = false, Margin = new Padding(0) };
@@ -328,135 +311,327 @@ namespace AstraForge.Editor
             fl.Controls.Add(c);
             return fl;
         }
-
-        // ------------------------------------------------------------------
-        // Hierarchy / selection
-        // ------------------------------------------------------------------
-        private void RefreshHierarchy()
+        private static string PrettyName(string n)
         {
-            _hierarchy.Items.Clear();
-            _hierEntities.Clear();
-            foreach (var e in _engine.entities)
+            var s = new System.Text.StringBuilder();
+            for (int i = 0; i < n.Length; i++)
             {
-                _hierEntities.Add(e);
-                _hierarchy.Items.Add("#" + e.id + "  " + e.name + (e.locked ? "  (locked)" : ""));
+                if (i > 0 && char.IsUpper(n[i]) && !char.IsUpper(n[i - 1])) s.Append(' ');
+                s.Append(n[i]);
             }
-            if (_engine.selected != null)
-            {
-                int idx = _hierEntities.FindIndex(x => x.id == _engine.selected.id);
-                if (idx >= 0) _hierarchy.SelectedIndex = idx;
-            }
-        }
-
-        private void OnHierarchySelect()
-        {
-            if (_hierarchy.SelectedIndex < 0 || _hierarchy.SelectedIndex >= _hierEntities.Count) return;
-            var e = _hierEntities[_hierarchy.SelectedIndex];
-            _engine.SelectEntity(e.id);
-            RefreshInspector();
+            return s.ToString();
         }
 
         private void RefreshInspector()
         {
             _suppress = true;
-            var s = _engine.selected;
-            if (s == null) { _nameTb.Text = ""; _suppress = false; return; }
-            _nameTb.Text = s.name;
-            if (s.meshType >= 0 && s.meshType < _meshCb.Items.Count) _meshCb.SelectedIndex = s.meshType;
-            _matCb.SelectedIndex = IndexOfMaterial(s.material);
-            _px.Value = (decimal)Clamp(s.position.x, -50, 50);
-            _py.Value = (decimal)Clamp(s.position.y, -50, 50);
-            _pz.Value = (decimal)Clamp(s.position.z, -50, 50);
-            var er = QuatToEuler(s.rotation);
-            _rx.Value = (decimal)Clamp(er[0] * 180f / MathF.PI, 0, 360);
-            _ry.Value = (decimal)Clamp(er[1] * 180f / MathF.PI, 0, 360);
-            _rz.Value = (decimal)Clamp(er[2] * 180f / MathF.PI, 0, 360);
-            _scaleN.Value = (decimal)Clamp(s.scale.x, 0.05f, 10);
-            _dynChk.Checked = s.rigidBody != null && !s.rigidBody.isKinematic;
-            _weightN.Value = (decimal)Clamp(s.rigidBody != null ? s.rigidBody.mass : 2.5f, 0.1f, 35);
+            _inspHost.Controls.Clear();
+            var go = _engine.selectedGO;
+            if (go == null)
+            {
+                _inspHost.Controls.Add(new Label { Text = "(no selection)", ForeColor = Color.Gray, Width = 240 });
+                _suppress = false;
+                return;
+            }
+
+            // GameObject identity
+            _inspHost.Controls.Add(SectionLabel("GameObject"));
+            var nameTb = new TextBox { Text = go.name, Width = 230 };
+            nameTb.Leave += (s, e) => { go.name = nameTb.Text; RefreshHierarchyTree(); };
+            _inspHost.Controls.Add(Labeled("Name", nameTb));
+            var activeChk = new CheckBox { Checked = go.activeSelf, Text = "Active Self", Width = 230, ForeColor = Color.White };
+            activeChk.CheckedChanged += (s, e) => { go.activeSelf = activeChk.Checked; _gl.Invalidate(); };
+            _inspHost.Controls.Add(Labeled("", activeChk));
+            _inspHost.Controls.Add(Labeled("Id", new Label { Text = go.id, Width = 230, ForeColor = Color.Gray }));
+
+            // Components (reflection-driven)
+            _inspHost.Controls.Add(SectionLabel("Components"));
+            foreach (var comp in go.GetComponents())
+            {
+                _inspHost.Controls.Add(SectionLabel(comp.GetType().Name));
+                var enabledChk = new CheckBox { Checked = comp.enabled, Text = "Enabled", Width = 230, ForeColor = Color.White };
+                enabledChk.CheckedChanged += (s, e) => { comp.enabled = enabledChk.Checked; _gl.Invalidate(); };
+                _inspHost.Controls.Add(Labeled("", enabledChk));
+                foreach (var f in comp.GetType().GetFields(BindingFlags.Public | BindingFlags.Instance))
+                {
+                    if (f.GetCustomAttribute<System.Text.Json.Serialization.JsonIgnoreAttribute>() != null) continue;
+                    if (f.Name == "enabled") continue; // shown explicitly above
+                    var ctl = MakeFieldEditor(comp, f);
+                    if (ctl == null) continue;
+                    _inspHost.Controls.Add(Labeled(PrettyName(f.Name), ctl));
+                }
+            }
+
+            // Actions
+            _inspHost.Controls.Add(SectionLabel("Actions"));
+            var dup = new Button { Text = "Duplicate", Width = 110, Height = 28, BackColor = Color.FromArgb(50, 120, 200), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+            var del = new Button { Text = "Delete", Width = 110, Height = 28, BackColor = Color.FromArgb(150, 70, 70), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+            dup.Click += (s, e) => DuplicateSelected();
+            del.Click += (s, e) => DeleteSelected();
+            _inspHost.Controls.Add(Row(dup, del));
             _suppress = false;
         }
 
-        private int IndexOfMaterial(Material m)
+        /// <summary>
+        /// Reflectively build an editor control for one component field. The control writes
+        /// straight back to the field and invalidates the GL view; no per-type hardcoding.
+        /// </summary>
+        private Control MakeFieldEditor(Component comp, FieldInfo f)
         {
-            if (m == null) return 0;
-            for (int i = 0; i < Materials.Presets.Count; i++)
-                if (Materials.Presets[i].name == m.name) return i;
-            return 0;
-        }
+            var t = f.FieldType;
+            object val = f.GetValue(comp);
+            void MarkDirty()
+            {
+                comp.GameObject?.transform?.RecomputeWorld();
+                _gl.Invalidate();
+            }
 
-        private void ApplyTransform()
-        {
-            if (_suppress || _engine.selected == null) return;
-            float[] p = { (float)_px.Value, (float)_py.Value, (float)_pz.Value };
-            float[] r = { Deg2Rad((float)_rx.Value), Deg2Rad((float)_ry.Value), Deg2Rad((float)_rz.Value) };
-            _engine.SetSelectedTransform(position: p, rotationEuler: r);
-            _engine.SetSelectedScale((float)_scaleN.Value);
+            if (t == typeof(float) || t == typeof(double))
+            {
+                var n = Nud(-1000, 1000, 0.05f);
+                n.Value = (decimal)Convert.ToSingle(val);
+                n.ValueChanged += (s, e) => { f.SetValue(comp, (float)n.Value); MarkDirty(); };
+                return n;
+            }
+            if (t == typeof(int))
+            {
+                if (f.Name == "meshType")
+                {
+                    var cb = new ComboBox { Width = 230, DropDownStyle = ComboBoxStyle.DropDownList };
+                    cb.Items.AddRange(SHAPES);
+                    cb.SelectedIndex = Math.Max(0, (int)val);
+                    cb.SelectedIndexChanged += (s, e) => { f.SetValue(comp, cb.SelectedIndex); MarkDirty(); };
+                    return cb;
+                }
+                var n = new NumericUpDown { Minimum = int.MinValue, Maximum = int.MaxValue, Increment = 1, Width = 230, DecimalPlaces = 0 };
+                n.Value = (decimal)(int)val;
+                n.ValueChanged += (s, e) => { f.SetValue(comp, (int)n.Value); MarkDirty(); };
+                return n;
+            }
+            if (t == typeof(bool))
+            {
+                var c = new CheckBox { Checked = (bool)val, Text = "", Width = 230, ForeColor = Color.White };
+                c.CheckedChanged += (s, e) => { f.SetValue(comp, c.Checked); MarkDirty(); };
+                return c;
+            }
+            if (t.IsEnum)
+            {
+                var cb = new ComboBox { Width = 230, DropDownStyle = ComboBoxStyle.DropDownList };
+                foreach (var en in Enum.GetValues(t)) cb.Items.Add(en.ToString());
+                cb.SelectedItem = val.ToString();
+                cb.SelectedIndexChanged += (s, e) => { f.SetValue(comp, Enum.Parse(t, (string)cb.SelectedItem)); MarkDirty(); };
+                return cb;
+            }
+            if (t == typeof(string))
+            {
+                var tb = new TextBox { Text = (string)val ?? "", Width = 230 };
+                tb.Leave += (s, e) => { f.SetValue(comp, tb.Text); MarkDirty(); };
+                return tb;
+            }
+            if (t == typeof(Vec3))
+            {
+                var v = (Vec3)val;
+                var nx = Nud(-1000, 1000, 0.05f); nx.Value = (decimal)v.x;
+                var ny = Nud(-1000, 1000, 0.05f); ny.Value = (decimal)v.y;
+                var nz = Nud(-1000, 1000, 0.05f); nz.Value = (decimal)v.z;
+                void apply() { f.SetValue(comp, new Vec3((float)nx.Value, (float)ny.Value, (float)nz.Value)); MarkDirty(); }
+                nx.ValueChanged += (s, e) => apply();
+                ny.ValueChanged += (s, e) => apply();
+                nz.ValueChanged += (s, e) => apply();
+                return Row(nx, ny, nz);
+            }
+            if (t == typeof(Quat))
+            {
+                var e = QuatToEulerDeg((Quat)val);
+                var nx = Nud(-360, 360, 1, 1); nx.Value = (decimal)e[0];
+                var ny = Nud(-360, 360, 1, 1); ny.Value = (decimal)e[1];
+                var nz = Nud(-360, 360, 1, 1); nz.Value = (decimal)e[2];
+                void apply() { f.SetValue(comp, EulerDegToQuat((float)nx.Value, (float)ny.Value, (float)nz.Value)); MarkDirty(); }
+                nx.ValueChanged += (s, e) => apply();
+                ny.ValueChanged += (s, e) => apply();
+                nz.ValueChanged += (s, e) => apply();
+                return Row(nx, ny, nz);
+            }
+            if (t == typeof(Material))
+            {
+                var cb = new ComboBox { Width = 230, DropDownStyle = ComboBoxStyle.DropDownList };
+                for (int i = 0; i < Materials.Presets.Count; i++) cb.Items.Add(Materials.Presets[i].name);
+                cb.SelectedIndex = IndexOfMaterial((Material)val);
+                cb.SelectedIndexChanged += (s, e) => { f.SetValue(comp, Materials.Presets[cb.SelectedIndex]); MarkDirty(); };
+                return cb;
+            }
+            if (t == typeof(AssetRef))
+            {
+                var a = (AssetRef)val;
+                var tb = new TextBox { Text = a.guid ?? "", Width = 230 };
+                tb.Leave += (s, ev) => { f.SetValue(comp, new AssetRef(tb.Text, a.path)); MarkDirty(); };
+                return tb;
+            }
+            return new Label { Text = "(" + t.Name + " — not editable)", Width = 230, ForeColor = Color.Gray };
         }
 
         // ------------------------------------------------------------------
-        // GameObject / scene ops
+        // Hierarchy (tree of GameObjects) / selection
+        // ------------------------------------------------------------------
+        private TreeNode MakeNode(GameObject go)
+        {
+            var node = new TreeNode(go.name) { Tag = go };
+            foreach (var c in go.children) node.Nodes.Add(MakeNode(c));
+            return node;
+        }
+
+        private void RefreshHierarchyTree()
+        {
+            _hierTree.BeginUpdate();
+            _hierTree.Nodes.Clear();
+            foreach (var r in _engine.scene.roots) _hierTree.Nodes.Add(MakeNode(r));
+            SelectNodeFor(_engine.selectedGO);
+            _hierTree.EndUpdate();
+        }
+
+        private void SelectNodeFor(GameObject go)
+        {
+            if (go == null) { _hierTree.SelectedNode = null; return; }
+            foreach (var n in _hierTree.Nodes)
+                if (FindNode((TreeNode)n, go)) return;
+        }
+
+        private bool FindNode(TreeNode node, GameObject go)
+        {
+            if (node.Tag == go) { _hierTree.SelectedNode = node; return true; }
+            foreach (var c in node.Nodes) if (FindNode((TreeNode)c, go)) return true;
+            return false;
+        }
+
+        private void OnHierarchySelect()
+        {
+            if (_hierTree.SelectedNode?.Tag is GameObject go)
+            {
+                _engine.selectedGO = go;
+                RefreshInspector();
+            }
+        }
+
+        private void SelectGO(GameObject go)
+        {
+            _engine.selectedGO = go;
+            RefreshHierarchyTree();
+            RefreshInspector();
+        }
+
+        // ------------------------------------------------------------------
+        // GameObject / scene ops (new model)
         // ------------------------------------------------------------------
         private void AddGameObject(int meshType, string name)
         {
-            double a = _engine.elapsedSec * 0.7 + 1.0;
-            float x = (float)System.Math.Cos(a) * 0.9f, z = (float)System.Math.Sin(a) * 0.9f;
-            var e = _engine.AddEntity(new AddEntitySpec
+            var go = new GameObject(name);
+            int n = _engine.scene.roots.Count;
+            float a = n * 0.7f;
+            go.transform.localPosition = new Vec3((float)Math.Cos(a) * 1.5f, 0.8f, (float)Math.Sin(a) * 1.5f);
+            if (meshType >= 0)
             {
-                meshType = meshType,
-                name = name,
-                position = new[] { x, 0.4f, z },
-                scale = 0.9f,
-                dynamic = false
-            });
-            RefreshHierarchy();
-            int idx = _hierEntities.FindIndex(y => y.id == e.id);
-            if (idx >= 0) _hierarchy.SelectedIndex = idx;
-            Log("Added " + name + " #" + e.id);
+                go.AddComponent<MeshFilter>().meshType = meshType;
+                var mr = go.AddComponent<MeshRenderer>();
+                mr.material = Materials.Presets[Math.Min(meshType, Materials.Presets.Count - 1)];
+            }
+            _engine.scene.AddRoot(go);
+            _engine.scene.RebuildIndex();
+            SelectGO(go);
+            Log("Added " + name);
+        }
+
+        private void DeleteSelected()
+        {
+            var go = _engine.selectedGO;
+            if (go == null) return;
+            // Detach children to roots so they are not lost, then remove.
+            foreach (var c in go.children.ToArray()) c.SetParent(null);
+            _engine.scene.Remove(go);
+            _engine.selectedGO = null;
+            RefreshHierarchyTree();
+            RefreshInspector();
+            Log("Deleted " + go.name);
+        }
+
+        private void DuplicateSelected()
+        {
+            var go = _engine.selectedGO;
+            if (go == null) return;
+            var copy = CloneGameObject(go);
+            copy.name = go.name + " Copy";
+            _engine.scene.AddRoot(copy);
+            _engine.scene.RebuildIndex();
+            SelectGO(copy);
+            Log("Duplicated " + go.name);
+        }
+
+        private GameObject CloneGameObject(GameObject src)
+        {
+            var dst = new GameObject(src.name);
+            // copy transform fields
+            dst.transform.localPosition = src.transform.localPosition.Clone();
+            dst.transform.localRotation = new Quat(src.transform.localRotation.x, src.transform.localRotation.y, src.transform.localRotation.z, src.transform.localRotation.w);
+            dst.transform.localScale = src.transform.localScale.Clone();
+            dst.activeSelf = src.activeSelf;
+            // copy every component (except the implicit Transform) field-by-field
+            foreach (var comp in src.GetComponents())
+            {
+                if (comp is Transform) continue;
+                var copy = (Component)Activator.CreateInstance(comp.GetType());
+                foreach (var f in comp.GetType().GetFields(BindingFlags.Public | BindingFlags.Instance))
+                {
+                    if (f.GetCustomAttribute<System.Text.Json.Serialization.JsonIgnoreAttribute>() != null) continue;
+                    var v = f.GetValue(comp);
+                    if (v is Vec3 vec) v = vec.Clone();
+                    else if (v is Quat q) v = new Quat(q.x, q.y, q.z, q.w);
+                    f.SetValue(copy, v);
+                }
+                dst.AttachComponentPublic(copy);
+            }
+            dst.transform.RecomputeWorld();
+            return dst;
         }
 
         private void NewScene()
         {
-            _engine.ClearUserObjects();
-            RefreshHierarchy();
-            Log("New scene (user objects cleared).");
+            _engine.scene = new AstraForge.Engine.ObjectModel.Scene();
+            _engine.selectedGO = null;
+            RefreshHierarchyTree();
+            RefreshInspector();
+            Log("New empty scene.");
         }
 
         private void SaveScene()
         {
+            var json = _engine.SerializeScene();
             if (_project != null)
             {
                 var f = System.IO.Path.Combine(_project.AssetsDir(), _project.Settings.StartScene);
-                File.WriteAllText(f, _engine.SerializeSceneToJson());
+                File.WriteAllText(f, json);
                 RefreshAssets();
                 Log("Saved scene -> " + f);
             }
             else
             {
                 using var dlg = new SaveFileDialog { Filter = "AstraForge Scene|*.json", DefaultExt = "json", FileName = "scene.json" };
-                if (dlg.ShowDialog() == DialogResult.OK) { File.WriteAllText(dlg.FileName, _engine.SerializeSceneToJson()); Log("Saved " + dlg.FileName); }
+                if (dlg.ShowDialog() == DialogResult.OK) { File.WriteAllText(dlg.FileName, json); Log("Saved " + dlg.FileName); }
             }
         }
 
         private void LoadScene()
         {
-            if (_project != null)
+            using var dlg = new OpenFileDialog { Filter = "AstraForge Scene|*.json", InitialDirectory = _project?.AssetsDir() };
+            if (dlg.ShowDialog() == DialogResult.OK && File.Exists(dlg.FileName))
             {
-                using var dlg = new OpenFileDialog { InitialDirectory = _project.AssetsDir(), Filter = "AstraForge Scene|*.json" };
-                if (dlg.ShowDialog() == DialogResult.OK && File.Exists(dlg.FileName))
+                try
                 {
-                    _engine.LoadSceneFromJson(File.ReadAllText(dlg.FileName));
-                    RefreshHierarchy(); Log("Loaded " + dlg.FileName);
+                    _engine.LoadScene(File.ReadAllText(dlg.FileName));
+                    _engine.selectedGO = null;
+                    RefreshHierarchyTree();
+                    RefreshInspector();
+                    Log("Loaded " + dlg.FileName);
                 }
-            }
-            else
-            {
-                using var dlg = new OpenFileDialog { Filter = "AstraForge Scene|*.json" };
-                if (dlg.ShowDialog() == DialogResult.OK && File.Exists(dlg.FileName))
-                {
-                    _engine.LoadSceneFromJson(File.ReadAllText(dlg.FileName));
-                    RefreshHierarchy(); Log("Loaded " + dlg.FileName);
-                }
+                catch (Exception ex) { Log("Load failed: " + ex.Message); }
             }
         }
 
@@ -485,8 +660,15 @@ namespace AstraForge.Editor
             var f = System.IO.Path.Combine(_project.AssetsDir(), name);
             if (File.Exists(f))
             {
-                _engine.LoadSceneFromJson(File.ReadAllText(f));
-                RefreshHierarchy(); Log("Loaded asset scene: " + name);
+                try
+                {
+                    _engine.LoadScene(File.ReadAllText(f));
+                    _engine.selectedGO = null;
+                    RefreshHierarchyTree();
+                    RefreshInspector();
+                    Log("Loaded asset scene: " + name);
+                }
+                catch (Exception ex) { Log("Load failed: " + ex.Message); }
             }
         }
 
@@ -519,12 +701,13 @@ namespace AstraForge.Editor
 
             if (++_statusTick % 8 == 0)
             {
-                _statusLbl.Text = $"FPS {_engine.profiler.fps:0} | objects {_engine.entities.Count} | draws {_engine.profiler.drawCalls} | tris {_engine.profiler.triangles}";
+                int objs = _engine.scene != null ? _engine.scene.roots.Count : 0;
+                _statusLbl.Text = $"FPS {_engine.profiler.fps:0} | go-roots {objs} | draws {_engine.profiler.drawCalls} | tris {_engine.profiler.triangles}";
             }
         }
 
         // ------------------------------------------------------------------
-        // Input
+        // Input (orbit + raycast selection)
         // ------------------------------------------------------------------
         private bool _dragging = false;
         private int _lastX = 0, _lastY = 0, _downX = 0, _downY = 0;
@@ -547,8 +730,8 @@ namespace AstraForge.Editor
                 int dist = System.Math.Abs(e.X - _downX) + System.Math.Abs(e.Y - _downY);
                 if (dist < 4)
                 {
-                    int id = _engine.PickEntity(e.X, e.Y, _gl.ClientSize.Width, _gl.ClientSize.Height);
-                    if (id >= 0) { _engine.SelectEntity(id); RefreshHierarchy(); RefreshInspector(); }
+                    var go = _engine.PickGameObject(e.X, e.Y, _gl.ClientSize.Width, _gl.ClientSize.Height);
+                    if (go != null) { _engine.selectedGO = go; RefreshHierarchyTree(); RefreshInspector(); }
                 }
             }
             _dragging = false;
@@ -563,19 +746,35 @@ namespace AstraForge.Editor
         // ------------------------------------------------------------------
         // Math helpers
         // ------------------------------------------------------------------
-        private static float Deg2Rad(float d) => d * MathF.PI / 180f;
-        private static float Clamp(float v, float a, float b) => v < a ? a : (v > b ? b : v);
-        private static float[] QuatToEuler(Quat q)
+        // Standard Z-Y-X Tait-Bryan (roll about X, pitch about Y, yaw about Z) <-> quaternion.
+        private static Quat EulerDegToQuat(float rx, float ry, float rz)
         {
-            double sinr = 2.0 * (q.w * q.x + q.y * q.z);
-            double cosr = 1.0 - 2.0 * (q.x * q.x + q.y * q.y);
-            float rx = (float)System.Math.Atan2(sinr, cosr);
-            double sinp = 2.0 * (q.w * q.y - q.z * q.x);
-            float ry = System.Math.Abs(sinp) >= 1 ? (float)System.Math.CopySign(Math.PI / 2, sinp) : (float)System.Math.Asin(sinp);
-            double siny = 2.0 * (q.w * q.z + q.x * q.y);
-            double cosy = 1.0 - 2.0 * (q.y * q.y + q.z * q.z);
-            float rz = (float)System.Math.Atan2(siny, cosy);
-            return new[] { rx, ry, rz };
+            double hx = rx * DEG * 0.5, hy = ry * DEG * 0.5, hz = rz * DEG * 0.5;
+            double cx = Math.Cos(hx), sx = Math.Sin(hx);
+            double cy = Math.Cos(hy), sy = Math.Sin(hy);
+            double cz = Math.Cos(hz), sz = Math.Sin(hz);
+            return new Quat(
+                (float)(sx * cy * cz - cx * sy * sz),
+                (float)(cx * sy * cz + sx * cy * sz),
+                (float)(cx * cy * sz - sx * sy * cz),
+                (float)(cx * cy * cz + sx * sy * sz));
+        }
+        private static float[] QuatToEulerDeg(Quat q)
+        {
+            double roll = Math.Atan2(2 * (q.w * q.x + q.y * q.z), 1 - 2 * (q.x * q.x + q.y * q.y));
+            double sinp = 2 * (q.w * q.y - q.z * q.x);
+            sinp = Math.Max(-1, Math.Min(1, sinp));
+            double pitch = Math.Asin(sinp);
+            double yaw = Math.Atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z));
+            return new[] { (float)(roll * 180 / Math.PI), (float)(pitch * 180 / Math.PI), (float)(yaw * 180 / Math.PI) };
+        }
+
+        private int IndexOfMaterial(Material m)
+        {
+            if (m == null) return 0;
+            for (int i = 0; i < Materials.Presets.Count; i++)
+                if (Materials.Presets[i].name == m.name) return i;
+            return 0;
         }
     }
 }

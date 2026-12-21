@@ -62,6 +62,9 @@ namespace AstraForge.Engine.ObjectModel
             components.Add(c);
         }
 
+        /// <summary>Public entry point for attaching a component (e.g. from editor / clone logic in another assembly).</summary>
+        public void AttachComponentPublic(Component c) => AttachComponent(c);
+
         public T AddComponent<T>() where T : Component, new()
         {
             var c = new T();
