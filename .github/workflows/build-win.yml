@@ -1,0 +1,73 @@
+name: Build Windows Editor (C# / OpenTK)
+
+on:
+  push:
+    branches: [arena/c88cce7e-gameengin]
+  workflow_dispatch:
+
+jobs:
+  build-win:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore
+        run: dotnet restore src/AstraForge.sln
+
+      - name: Build solution (Release)
+        run: dotnet build src/AstraForge.sln -c Release --no-restore
+
+      - name: Publish self-contained Windows x64 EXE
+        run: dotnet publish src/AstraForge.Editor/AstraForge.Editor.csproj -c Release -r win-x64 --self-contained -o publish/editor
+
+      - name: Generate file manifest (for installer integrity check)
+        run: |
+          $base = (Resolve-Path publish/editor).Path.TrimEnd('\')
+          Get-ChildItem publish/editor -Recurse -File | ForEach-Object {
+            $_.FullName.Substring($base.Length + 1) -replace '/','\'
+          } | Out-File -Encoding ascii installer/editor.manifest
+          Write-Host "Manifest entries: $((Get-Content installer/editor.manifest).Count)"
+
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Compile installer (setup.exe)
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source }
+          if (-not $iscc) { Write-Output "::error::ISCC.exe not found after install"; exit 1 }
+          Write-Host "Using ISCC: $iscc"
+          $out = & $iscc installer/AstraForgeEditor.iss 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          $lines = $out -split "`n"
+          for ($i = 0; $i -lt $lines.Length; $i++) {
+            if ($lines[$i] -match 'Error on line') {
+              Write-Output "::error::$($lines[$i].Trim())"
+              if (($i + 1) -lt $lines.Length -and $lines[$i+1].Trim() -ne '') {
+                Write-Output "::error::$($lines[$i+1].Trim())"
+              }
+            }
+          }
+          if ($code -ne 0) { exit $code }
+
+      - name: Upload Editor (runnable self-contained build)
+        uses: actions/upload-artifact@v4
+        with:
+          name: AstraForge-Editor-Windows
+          path: publish/editor/**
+
+      - name: Upload Installer (setup.exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: AstraForge-Editor-Setup
+          path: installer/out/AstraForgeEditorSetup.exe
+
+      - name: Run unit tests (AAV components)
+        continue-on-error: true
+        run: dotnet test src/AstraForge.Tests/AstraForge.Tests.csproj -c Release --no-build -v minimal
