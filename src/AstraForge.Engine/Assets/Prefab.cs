@@ -18,13 +18,13 @@ namespace AstraForge.Engine.Assets
         /// <summary>Deep-clone the source into a fresh, independent object graph.</summary>
         public GameObject Instantiate()
         {
-            var json = SceneSerializer.Serialize(new Scene { roots = new List<GameObject> { source } });
+            var json = SceneSerializer.Serialize(new AstraForge.Engine.ObjectModel.Scene { roots = new List<GameObject> { source } });
             var scene = SceneSerializer.Deserialize(json);
             return scene.roots[0];
         }
 
         public static string SerializeSource(GameObject go) =>
-            SceneSerializer.Serialize(new Scene { roots = new List<GameObject> { go } });
+            SceneSerializer.Serialize(new AstraForge.Engine.ObjectModel.Scene { roots = new List<GameObject> { go } });
 
         public static GameObject DeserializeSource(string json) =>
             SceneSerializer.Deserialize(json).roots[0];
