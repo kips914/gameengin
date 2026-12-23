@@ -1,9 +1,11 @@
 /**
- * AstraForge 3D Mobile Engine — Main Cross-Platform WebGL2 Engine Entry Point (v2.0)
+ * AstraForge 3D Mobile Engine — Main Cross-Platform WebGL2 Engine Entry Point (v2.1)
  *  - 5 Selectable 3D Game Maps (Studio, Village Houses, City Downtown, Parkour Ramps, Cyber-City)
  *  - Shape-Accurate 6-Primitive Physics + O(N) Spatial Hash Grid (up to 56 dynamic bodies smoothly)
  *  - Physical Weight (kg) & Realistic Sinking/Floating in 3D Gerstner Wave Water
  *  - Instant "В центр" Hero Return API
+ *  - v2.1: Scripting API (behaviours/components), Undo/Redo history, WASD game controls,
+ *          selection outline, per-object color/emissive editing, auto-save to localStorage
  */
 import { Vec3, Quat, Mat4, Ray } from './core/math3d.js';
 import { RigidBody, SpringJoint, PhysicsWorld, NEUTRAL_WATER_MASS_KG } from './physics/physicsWorld.js';
@@ -12,9 +14,11 @@ import { WebGL2Renderer } from './renderer/webgl2Renderer.js';
 import { MESH_TYPES } from './renderer/meshFactory.js';
 import { MATERIAL_PRESETS, PATTERNS, cloneMaterial } from './renderer/materials.js';
 import { EngineProfiler, serializeSceneToJson } from './tools/engineTools.js';
+import { HistoryStack } from './tools/history.js';
 import { WorldMapManager, MAP_TYPES, MAP_NAMES } from './world/worldMapManager.js';
+import { ScriptRuntime, ScriptBehavior } from './scripting/scriptBehavior.js';
 
-export { MESH_TYPES, MATERIAL_PRESETS, MAP_TYPES, MAP_NAMES, NEUTRAL_WATER_MASS_KG, cloneMaterial, serializeSceneToJson };
+export { MESH_TYPES, MATERIAL_PRESETS, MAP_TYPES, MAP_NAMES, NEUTRAL_WATER_MASS_KG, cloneMaterial, serializeSceneToJson, ScriptBehavior };
 
 export class Entity3D {
   constructor(id, name, meshType, material) {
@@ -100,8 +104,236 @@ export class AstraForgeEngine {
     this._qYaw = new Quat();
     this._qPitch = new Quat();
 
+    // ===== v2.1: editor/game features =====
+    this.playMode = false;            // Unity-like Play / Edit toggle
+    this.gameCamera = {               // separate gameplay camera (first/orbit follow)
+      yaw: 0, pitch: 0.32, distance: 6.2, fov: 55, smooth: 6.5
+    };
+    this.input = {                    // WASD + mouse input state (fed by studio/app or game code)
+      forward: 0, strafe: 0, up: 0, sprint: false, jump: false,
+      lookDX: 0, lookDY: 0, wheelZoom: 0
+    };
+    this.scripts = new ScriptRuntime(this);
+    this.scriptRegistry = new Map();  // name -> factory (attachable via editor / level JSON)
+    this.history = new HistoryStack(80);
+    this.selectionOutline = true;     // highlight ring around selected entity
+
+    // Built-in starter behaviours (editable in the Scripts panel).
+    this.registerScript('Spin', () => ({
+      name: 'Spin',
+      speed: 1.6,
+      onUpdate(engine, self, dt) { self.rotateY(this.speed * dt); }
+    }));
+    this.registerScript('Float', () => ({
+      name: 'Float',
+      amp: 0.35,
+      freq: 1.4,
+      onStart(engine, self) { this.baseY = self.position.y; },
+      onUpdate(engine, self, dt) {
+        const t = engine.elapsedSec;
+        const y = this.baseY + Math.sin(t * this.freq) * this.amp;
+        self.setPosition(self.position.x, y, self.position.z);
+      }
+    }));
+    this.registerScript('Patrol', () => ({
+      name: 'Patrol',
+      radius: 2.0,
+      speed: 1.1,
+      onStart(engine, self) { this.cx = self.position.x; this.cz = self.position.z; this.a = 0; },
+      onUpdate(engine, self, dt) {
+        this.a += this.speed * dt;
+        self.setPosition(this.cx + Math.cos(this.a) * this.radius, self.position.y, this.cz + Math.sin(this.a) * this.radius);
+        self.lookAt({ x: this.cx + Math.cos(this.a + 0.3) * this.radius, z: this.cz + Math.sin(this.a + 0.3) * this.radius });
+      }
+    }));
+    this.registerScript('FollowHero', () => ({
+      name: 'FollowHero',
+      dist: 1.6,
+      speed: 2.6,
+      onUpdate(engine, self, dt) {
+        const h = engine.hero.position, p = self.position;
+        const dx = h.x - p.x, dz = h.z - p.z;
+        const d = Math.hypot(dx, dz);
+        if (d > this.dist) {
+          const k = Math.min(1, this.speed * dt);
+          self.setPosition(p.x + dx * k, p.y, p.z + dz * k);
+          self.lookAt(h);
+        }
+      }
+    }));
+
     this._initShowcaseScene();
     this.selected = this.hero;
+    // NOTE: history is initialised by the host app (studio) after construction.
+  }
+
+  /** Editor history helpers — call after discrete edits (add/delete/transform-commit). */
+  commitHistory() {
+    if (!this.playMode) this.history.push(serializeSceneToJson(this));
+  }
+
+  undoEdit() {
+    const snap = this.history.undo(serializeSceneToJson(this));
+    if (!snap) return false;
+    this._restoreSnapshot(snap);
+    return true;
+  }
+
+  redoEdit() {
+    const snap = this.history.redo(serializeSceneToJson(this));
+    if (!snap) return false;
+    this._restoreSnapshot(snap);
+    return true;
+  }
+
+  _restoreSnapshot(json) {
+    this.history._suppress = true;
+    try { this.loadSceneFromJson(json); } finally { this.history._suppress = false; }
+  }
+
+  // ===== v2.1 API =====
+
+  /** Register a named behaviour factory usable from the editor & level JSON. */
+  registerScript(name, factory) {
+    this.scriptRegistry.set(name, factory);
+  }
+
+  listScripts() {
+    return [...this.scriptRegistry.keys()];
+  }
+
+  /** Attach a registered (or custom) script to an entity by id. */
+  attachScript(entityIdOrEntity, factoryOrName) {
+    const e = typeof entityIdOrEntity === 'number'
+      ? this.entities.find((x) => x.id === entityIdOrEntity)
+      : entityIdOrEntity;
+    let factory = factoryOrName;
+    if (typeof factoryOrName === 'string') factory = this.scriptRegistry.get(factoryOrName);
+    if (!factory) return null;
+    return this.scripts.add(e, factory);
+  }
+
+  /** Detach a behaviour instance from its entity. */
+  detachScript(behavior) {
+    return this.scripts.remove(behavior);
+  }
+
+  /** Play mode: snapshot edit-state, freeze kinematic sync of placed props, enable scripts+WASD. */
+  enterPlay() {
+    if (this.playMode) return;
+    this._editSnapshot = serializeSceneToJson(this);
+    this.playMode = true;
+    this.scripts.resetOnPlay();
+    // Hero becomes physics-driven player pawn in play mode.
+    if (this.physics.gravityEnabled && this.hero.rigidBody.isKinematic) {
+      this.hero.rigidBody.setKinematic(false);
+      this.hero.rigidBody.wakeUp();
+    }
+  }
+
+  exitPlay() {
+    if (!this.playMode) return;
+    this.playMode = false;
+    if (this._editSnapshot) {
+      try { this.loadSceneFromJson(this._editSnapshot); } catch (e) { /* keep current state */ }
+      this._editSnapshot = null;
+    }
+    this.history.push(serializeSceneToJson(this));
+  }
+
+  /** Feed keyboard state from the editor/host app. */
+  setInput(partial) { Object.assign(this.input, partial); }
+
+  _applyGameInput(dt) {
+    const inp = this.input;
+    // Mouse-look on the game camera.
+    if (inp.lookDX || inp.lookDY) {
+      this.gameCamera.yaw -= inp.lookDX * 0.0042;
+      this.gameCamera.pitch = Math.max(-0.15, Math.min(1.35, this.gameCamera.pitch + inp.lookDY * 0.0042));
+      inp.lookDX = 0; inp.lookDY = 0;
+    }
+    if (inp.wheelZoom) {
+      this.gameCamera.distance = Math.max(2.2, Math.min(16, this.gameCamera.distance * (1 + inp.wheelZoom * 0.001)));
+      inp.wheelZoom = 0;
+    }
+    // WASD movement relative to camera yaw.
+    const speed = (inp.sprint ? 6.2 : 3.4);
+    const cy = Math.cos(this.gameCamera.yaw), sy = Math.sin(this.gameCamera.yaw);
+    let mx = 0, mz = 0;
+    if (inp.forward) { mx -= sy * inp.forward; mz -= cy * inp.forward; }
+    if (inp.strafe) { mx += cy * inp.strafe; mz -= sy * inp.strafe; }
+    const len = Math.hypot(mx, mz);
+    if (len > 1e-4) {
+      mx = (mx / len) * speed * dt;
+      mz = (mz / len) * speed * dt;
+      const rb = this.hero.rigidBody;
+      if (rb.isKinematic) {
+        this.hero.position.x += mx;
+        this.hero.position.z += mz;
+        rb.position.copyFrom(this.hero.position);
+      } else {
+        rb.wakeUp();
+        rb.linearVelocity.x = mx / Math.max(dt, 1e-3);
+        rb.linearVelocity.z = mz / Math.max(dt, 1e-3);
+      }
+      this.hero.rotation.copyFrom(this._qYaw.setAxisAngle(0, 1, 0, Math.atan2(mx, mz)));
+      this.hero.updateMatrix();
+    }
+    if (inp.jump) {
+      inp.jump = false;
+      const rb = this.hero.rigidBody;
+      if (!rb.isKinematic) {
+        // Only jump when near ground/water surface.
+        const floorTop = this.physics.floorY + 0.5 * this.hero.scale.y;
+        if (rb.position.y < floorTop + 0.55) {
+          rb.wakeUp();
+          rb.linearVelocity.y = 5.2;
+        }
+      }
+    }
+  }
+
+  /** Transform helper usable for any entity (also used by scripts). */
+  setSelectedTransformSafe(entity, t = {}) {
+    if (!entity) return;
+    if (t.position) entity.position.set(t.position[0], t.position[1], t.position[2]);
+    if (t.rotationEuler) this._setQuatFromEuler(entity.rotation, t.rotationEuler[0], t.rotationEuler[1], t.rotationEuler[2]);
+    if (t.quaternion) { const q = t.quaternion; entity.rotation.x = q[0]; entity.rotation.y = q[1]; entity.rotation.z = q[2]; entity.rotation.w = q[3]; }
+    if (t.scale != null) {
+      const s = t.scale, a = Array.isArray(s) ? s : [s, s, s];
+      entity.scale.set(a[0], a[1], a[2]);
+      if (entity.rigidBody) entity.rigidBody.configureShapeAndMass(entity.meshType, entity.rigidBody.mass, a[0]);
+    }
+    if (entity.rigidBody && entity.rigidBody.isKinematic) {
+      entity.rigidBody.position.copyFrom(entity.position);
+      entity.rigidBody.rotation.copyFrom(entity.rotation);
+    }
+    entity.updateMatrix();
+  }
+
+  /** Set albedo color of an entity's material (hex "#rrggbb" or [r,g,b] 0..1). */
+  setEntityColor(entityOrId, color) {
+    const e = typeof entityOrId === 'number' ? this.entities.find((x) => x.id === entityOrId) : entityOrId;
+    if (!e || !e.material) return false;
+    if (typeof color === 'string') {
+      const m = color.replace('#', '');
+      if (m.length !== 6) return false;
+      e.material.albedo = [
+        parseInt(m.slice(0, 2), 16) / 255,
+        parseInt(m.slice(2, 4), 16) / 255,
+        parseInt(m.slice(4, 6), 16) / 255
+      ];
+    } else if (Array.isArray(color) && color.length >= 3) {
+      e.material.albedo = [color[0], color[1], color[2]];
+    } else return false;
+    return true;
+  }
+
+  setEntityEmissive(entityOrId, rgb) {
+    const e = typeof entityOrId === 'number' ? this.entities.find((x) => x.id === entityOrId) : entityOrId;
+    if (!e || !e.material) return false;
+    e.material.emissive = Array.isArray(rgb) ? [rgb[0], rgb[1], rgb[2]] : [rgb, rgb, rgb];
+    return true;
   }
 
   registerCustomTech(plugin) {
@@ -348,6 +580,7 @@ export class AstraForgeEngine {
     }
     const si = this.satellites.indexOf(e);
     if (si >= 0) this.satellites.splice(si, 1);
+    if (this.scripts) this.scripts.removeForEntity(id);
     if (this.selected === e) this.selected = this.hero;
     return true;
   }
@@ -478,6 +711,15 @@ export class AstraForgeEngine {
     this.clearUserObjects();
     if (Array.isArray(data.objects)) for (const o of data.objects) this.addEntity(o);
     if (data.selectedId != null) this.selectEntity(data.selectedId);
+    // Re-attach registered behaviours saved on objects.
+    if (Array.isArray(data.objects)) {
+      for (const o of data.objects) {
+        if (!Array.isArray(o.scripts) || !o.scripts.length) continue;
+        const e = this.entities.find((x) => x.id === o.id);
+        if (!e) continue;
+        for (const sName of o.scripts) this.attachScript(e, sName);
+      }
+    }
     return data;
   }
 
@@ -530,7 +772,11 @@ export class AstraForgeEngine {
   step(dt) {
     this.elapsedSec += dt;
 
-    if (this.worldMap.currentMap === MAP_TYPES.STUDIO) {
+    // Scripts (behaviours) tick first so they can issue movement forces this frame.
+    this.scripts.update(dt);
+    if (this.playMode) this._applyGameInput(dt);
+
+    if (this.worldMap.currentMap === MAP_TYPES.STUDIO && !this.playMode) {
       for (let i = 0; i < this.satellites.length; i++) {
         const s = this.satellites[i];
         s.orbitAngle += s.orbitSpeed * dt;
@@ -603,11 +849,27 @@ export class AstraForgeEngine {
 
     const cp = Math.cos(this.camera.pitch), sp = Math.sin(this.camera.pitch);
     const cy = Math.cos(this.camera.yaw), sy = Math.sin(this.camera.yaw);
-    this.camera.position.set(
-      this.camera.target.x + this.camera.distance * cp * sy,
-      this.camera.target.y + this.camera.distance * sp,
-      this.camera.target.z + this.camera.distance * cp * cy
-    );
+    if (this.playMode) {
+      // Unity-like Game View: follow-cam around the hero pawn.
+      const gc = this.gameCamera;
+      const h = this.hero.position;
+      this.camera.target.set(h.x, h.y + 0.55, h.z);
+      const gcp = Math.cos(gc.pitch), gsp = Math.sin(gc.pitch);
+      const gcy = Math.cos(gc.yaw), gsy = Math.sin(gc.yaw);
+      this.camera.position.set(
+        this.camera.target.x + gc.distance * gcp * gsy,
+        this.camera.target.y + gc.distance * gsp,
+        this.camera.target.z + gc.distance * gcp * gcy
+      );
+      this.camera.fov = gc.fov;
+    } else {
+      this.camera.fov = 48;
+      this.camera.position.set(
+        this.camera.target.x + this.camera.distance * cp * sy,
+        this.camera.target.y + this.camera.distance * sp,
+        this.camera.target.z + this.camera.distance * cp * cy
+      );
+    }
     this.camera.view.lookAt(this.camera.position, this.camera.target, new Vec3(0, 1, 0));
     this.camera.proj.perspective((this.camera.fov * Math.PI) / 180, sw / Math.max(1, sh), 0.12, 65.0);
     Mat4.multiply(this.camera.proj, this.camera.view, this.camera.vp);

@@ -284,6 +284,8 @@ export class WebGL2Renderer {
     this.pbrShader.setFloat(gl, 'u_Time', engine.elapsedSec);
     this.pbrShader.setInt(gl, 'u_BuoyancyWaterEnabled', engine.physics.buoyancyEnabled ? 1 : 0);
     this.pbrShader.setFloat(gl, 'u_WaterLevelY', engine.physics.waterLevelY);
+    const selId = (engine.selectionOutline && !engine.playMode && engine.selected) ? engine.selected.id : -1;
+    this.pbrShader.setInt(gl, 'u_SelectedEntityId', selId);
     engine.techRegistry.applyUniformsAll(gl, this.pbrShader, engine);
 
     // 2A. Static Architectural Map Batches (Houses, City, Parkour, Cyber-City)

@@ -60,7 +60,8 @@ function _objSnapshot(e) {
     quaternion: [Number(e.rotation.x.toFixed(5)), Number(e.rotation.y.toFixed(5)), Number(e.rotation.z.toFixed(5)), Number(e.rotation.w.toFixed(5))],
     scale: [Number(e.scale.x.toFixed(4)), Number(e.scale.y.toFixed(4)), Number(e.scale.z.toFixed(4))],
     weightKg: e.rigidBody ? Number(e.rigidBody.mass.toFixed(3)) : 0,
-    dynamic: e.rigidBody ? !e.rigidBody.isKinematic : false
+    dynamic: e.rigidBody ? !e.rigidBody.isKinematic : false,
+    scripts: (e.behaviors || []).map((b) => b.name).filter(Boolean)
   };
 }
 

@@ -88,6 +88,7 @@ uniform float u_Clearcoat;
 uniform vec3 u_Emissive;
 uniform int u_PatternType;
 uniform int u_CurrentEntityId;
+uniform int u_SelectedEntityId;
 
 uniform int u_LiteRayEnabled;
 uniform int u_HyperOptEnabled;
@@ -383,6 +384,13 @@ void main() {
   }
 
   vec3 color = directLight + indirectDiffuse + indirectSpec + transColor + clearcoatSpec + u_Emissive + extraEmissive;
+
+  // Unity-like selection outline (fresnel rim on the currently selected entity).
+  if (u_CurrentEntityId == u_SelectedEntityId && u_SelectedEntityId > 0) {
+    float selRim = pow(1.0 - clamp(NdotV, 0.0, 1.0), 2.6);
+    float pulse = 0.75 + 0.25 * sin(u_Time * 4.2);
+    color += vec3(0.18, 0.85, 1.0) * selRim * pulse * 1.15;
+  }
 
   if (u_BuoyancyWaterEnabled == 1 && v_WorldPos.y < u_WaterLevelY + 0.04) {
     float subDepth = clamp((u_WaterLevelY - v_WorldPos.y) * 1.35, 0.0, 1.0);
